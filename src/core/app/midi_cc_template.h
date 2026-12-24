@@ -59,7 +59,7 @@ constexpr size_t kCcOptionsPoolBytes = 1536;
 // Max options per slot (48 covers Ambika YAM's 43 waveforms + headroom).
 constexpr uint8_t kCcSlotMaxOptions = 48;
 
-enum class CcSlotMode : uint8_t { Cc = 0, Sysex = 1 };
+enum class CcSlotMode : uint8_t { Cc = 0, SysEx = 1, Nrpn = 2 };
 
 enum class CcChecksum : uint8_t { kNone = 0, kRoland = 1 };
 
@@ -87,8 +87,11 @@ struct CcSlot {
     uint8_t group = kCcGroupUnset;   // group tile index; kCcGroupUnset until parsed/defaulted
     CcSlotMode mode = CcSlotMode::Cc;
     uint8_t cc = 0;               // CC number (cc mode only)
-    uint8_t min = 0;              // UI range low
-    uint8_t max = 127;            // UI range high
+    uint8_t nrpnMsb = 0;          // NRPN parameter MSB (nrpn mode only)
+    uint8_t nrpnLsb = 0;          // NRPN parameter LSB (nrpn mode only)
+    bool nrpn14Bit = false;       // 14-bit Data Entry (MSB+LSB) when true
+    int16_t min = 0;              // UI range low
+    int16_t max = 127;            // UI range high
     uint8_t type = uint8_t(CcControlType::kUnset);  // control type; kUnset = infer
     uint16_t optionsOffset = 0xFFFF;   // offset into CcTemplate::optionPool (0xFFFF = none)
     uint8_t optionCount = 0;           // number of pipe-separated options
@@ -161,6 +164,12 @@ struct CcPreset {
     char name[32] = {};           // template= field (the stem it was saved for)
     uint8_t present[(kCcTemplateMaxSlots + 7) / 8] = {};  // bit N set when the file carries slot N
     uint8_t values[kCcTemplateMaxSlots] = {};
+    // Bit n set when the file carries cc_a..cc_f (n = 0..5); bit 6 set when it
+    // carries `program`. Absent keys leave the instrument's existing state
+    // untouched on load (backwards compatibility with older .ccpre files).
+    uint8_t ccFieldMask = 0;
+    uint8_t ccField[6] = {};      // cc_a..cc_f slot indices (0..191, 0xFE Program, 0xFF unassigned)
+    uint8_t program = 0xFF;       // 0..127 program, 0xFF = Off/absent
     bool has(int slot) const {
         return slot >= 0 && slot < kCcTemplateMaxSlots && ((present[slot >> 3] >> (slot & 7)) & 1);
     }
@@ -174,11 +183,13 @@ struct CcPreset {
 bool parseCcPreset(const char* text, size_t len, CcPreset& out);
 
 // Format a CcTemplate's slot values into a .ccpre INI string.
-// `stem` is the template stem written as the `template=` field. The output
-// is NUL-terminated. Returns the number of bytes written (excluding NUL), or
+// `stem` is the template stem written as the `template=` field. `ccFields`
+// (6 entries: cc_a..cc_f, 0xFE = Program, 0xFF = unassigned) and `program`
+// (0..127, or 0xFF to omit) are appended when present. The output is
+// NUL-terminated. Returns the number of bytes written (excluding NUL), or
 // 0 if `cap` is too small.
-size_t formatCcPreset(const CcTemplate& tmpl, const char* stem, char* out,
-                      size_t cap);
+size_t formatCcPreset(const CcTemplate& tmpl, const char* stem, const uint8_t* ccFields,
+                      uint8_t program, char* out, size_t cap);
 
 // Scale a UI value (0..127) onto the slot's [min, max] range using signed
 // int32 math. Returns the raw scaled int32 (callers clamp as needed).

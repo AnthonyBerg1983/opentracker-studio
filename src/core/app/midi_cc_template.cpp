@@ -103,7 +103,7 @@ int nameIndex(const char* list, const char* name) {
 }
 
 // The first enumerator (Cc / k7Bit / kNone) is the fallback and has no name.
-constexpr char kModes[] = "sysex\0";
+constexpr char kModes[] = "sysex\0nrpn\0";
 constexpr char kChecksums[] = "roland\0";
 constexpr char kControlTypes[] = "range\0toggle\0enum\0";
 
@@ -216,7 +216,7 @@ constexpr char kSynthKeys[] = "name\0channel_base\0device_id\0";
 // integers (kSlotInts, same order).
 constexpr char kSlotKeys[] =
     "label\0group\0type\0options\0options_more\0mode\0checksum\0msg\0skip_recall\0"
-    "cc\0min\0max\0cs_start\0cs_end\0default\0";
+    "cc\0min\0max\0cs_start\0cs_end\0default\0nrpn_msb\0nrpn_lsb\0nrpn_14bit\0";
 
 enum SlotKey : uint8_t {
     kSlotLabel, kSlotGroup, kSlotType, kSlotOptions, kSlotOptionsMore, kSlotMode, kSlotChecksum, kSlotMsg,
@@ -226,14 +226,18 @@ enum SlotKey : uint8_t {
 struct IntField {
     uint8_t offset;   // byte offset in CcSlot
     int16_t lo, hi;
+    bool is16 = false;  // write two bytes (little-endian) when true
 };
 constexpr IntField kSlotInts[] = {
     {uint8_t(offsetof(CcSlot, cc)), 0, 127},
-    {uint8_t(offsetof(CcSlot, min)), 0, 255},
-    {uint8_t(offsetof(CcSlot, max)), 0, 255},
+    {uint8_t(offsetof(CcSlot, min)), 0, 16383, true},
+    {uint8_t(offsetof(CcSlot, max)), 0, 16383, true},
     {uint8_t(offsetof(CcSlot, csStart)), -128, 127},
     {uint8_t(offsetof(CcSlot, csEnd)), -128, 127},
     {uint8_t(offsetof(CcSlot, defaultVal)), 0, 127},
+    {uint8_t(offsetof(CcSlot, nrpnMsb)), 0, 127},
+    {uint8_t(offsetof(CcSlot, nrpnLsb)), 0, 127},
+    {uint8_t(offsetof(CcSlot, nrpn14Bit)), 0, 1},
 };
 
 void setBit(uint8_t& flags, uint8_t bit, bool on) {
@@ -253,7 +257,14 @@ void applySlotKey(CcTemplate& out, CcSlot& s, const char* key, const char* val) 
     const int k = nameIndex(kSlotKeys, key);
     if (k >= kSlotFirstInt) {
         const IntField& f = kSlotInts[k - kSlotFirstInt];
-        reinterpret_cast<uint8_t*>(&s)[f.offset] = uint8_t(parseInt(val, f.lo, f.hi));
+        const int32_t v = parseInt(val, f.lo, f.hi);
+        if (f.is16) {
+            const uint16_t u = uint16_t(v);
+            reinterpret_cast<uint8_t*>(&s)[f.offset] = uint8_t(u & 0xFF);
+            reinterpret_cast<uint8_t*>(&s)[f.offset + 1] = uint8_t(u >> 8);
+        } else {
+            reinterpret_cast<uint8_t*>(&s)[f.offset] = uint8_t(v);
+        }
         return;
     }
     switch (k) {
@@ -432,6 +443,14 @@ bool parseCcTemplate(const char* text, size_t len, CcTemplate& out) {
         resetCcTemplate(out);
         return false;
     }
+    for (int i = 0; i < int(out.slotCount); ++i) {
+        CcSlot& s = out.slots[i];
+        if (!s.valid) continue;
+        if (!(s.mode == CcSlotMode::Nrpn && s.nrpn14Bit)) {
+            if (s.min < 0) s.min = 0; else if (s.min > 255) s.min = 255;
+            if (s.max < 0) s.max = 0; else if (s.max > 255) s.max = 255;
+        }
+    }
 
     // Deferred fallback for slots that omit group=: run after all [slot.N]
     // sections so key order inside a section never matters. Falls back to
@@ -456,7 +475,7 @@ uint8_t buildCcMessage(const CcTemplate& tmpl, uint8_t slot, uint8_t channel,
                        uint8_t value, uint8_t* out, uint8_t cap) {
     if (slot >= tmpl.slotCount || slot >= kCcTemplateMaxSlots) return 0;
     const CcSlot& s = tmpl.slots[slot];
-    if (!s.valid || s.mode != CcSlotMode::Sysex) return 0;   // CC has its own packet
+    if (!s.valid || s.mode != CcSlotMode::SysEx) return 0;   // CC has its own packet
     if (s.msgLen == 0 || s.msgLen > kMaxMsg || cap < s.msgLen) return 0;
 
     const uint8_t chByte = uint8_t((channel + tmpl.channelBase) & 0x7F);
@@ -500,7 +519,42 @@ bool emitCcSlotPackets(const CcTemplate& t, uint8_t slot, uint8_t channel, uint8
             send(ctx, msg, 3);
             return true;
         }
-        case CcSlotMode::Sysex:
+        case CcSlotMode::Nrpn: {
+            // 7-bit NRPN: CC 99 (param MSB), CC 98 (param LSB), CC 6 (data MSB).
+            // 14-bit NRPN: CC 99, CC 98, CC 6 (data MSB), CC 38 (data LSB).
+            uint8_t msg[3];
+            msg[0] = uint8_t(0xB0 | channel);
+            msg[1] = 99;
+            msg[2] = s.nrpnMsb;
+            send(ctx, msg, 3);
+            msg[1] = 98;
+            msg[2] = s.nrpnLsb;
+            send(ctx, msg, 3);
+            if (s.nrpn14Bit) {
+                // Scale raw7 (0..127) linearly across [min, max] -> 0..16383.
+                const int32_t span = int32_t(s.max) - int32_t(s.min);
+                const int32_t rounded = (span >= 0) ? 63 : -63;
+                int32_t val14 = int32_t(s.min) + (int32_t(value) * span + rounded) / 127;
+                if (val14 < 0) val14 = 0;
+                if (val14 > 16383) val14 = 16383;
+                const uint8_t msb = uint8_t((val14 >> 7) & 0x7F);
+                const uint8_t lsb = uint8_t(val14 & 0x7F);
+                msg[1] = 6;
+                msg[2] = msb;
+                send(ctx, msg, 3);
+                msg[1] = 38;
+                msg[2] = lsb;
+                send(ctx, msg, 3);
+            } else {
+                // 7-bit: Data Entry MSB from the scaled 7-bit value.
+                const uint8_t val7 = uint8_t(scaleCcSlotValue(s, value) & 0x7F);
+                msg[1] = 6;
+                msg[2] = val7;
+                send(ctx, msg, 3);
+            }
+            return true;
+        }
+        case CcSlotMode::SysEx:
             break;
     }
     uint8_t buf[32];
@@ -608,12 +662,20 @@ bool parseCcPreset(const char* text, size_t len, CcPreset& out) {
         } else if (presetSlotKey(key, &slot)) {
             out.values[slot] = uint8_t(parseInt(val, 0, 127));
             out.set(slot);
+        } else if (key[0] == 'c' && key[1] == 'c' && key[2] == '_' && key[3] >= 'a' && key[3] <= 'f' && key[4] == 0) {
+            const int n = int(key[3] - 'a');
+            out.ccField[n] = uint8_t(parseInt(val, 0, 255));
+            out.ccFieldMask |= uint8_t(1u << n);
+        } else if (std::strcmp(key, "program") == 0) {
+            out.program = uint8_t(parseInt(val, 0, 127));
+            out.ccFieldMask |= uint8_t(1u << 6);
         }
     }
     return sawPreset;
 }
 
-size_t formatCcPreset(const CcTemplate& tmpl, const char* stem, char* out, size_t cap) {
+size_t formatCcPreset(const CcTemplate& tmpl, const char* stem, const uint8_t* ccFields,
+                      uint8_t program, char* out, size_t cap) {
     if (!out || cap == 0) return 0;
     size_t n = appendStr(out, cap, 0, "[preset]\ntemplate=");
     n = appendStr(out, cap, n, stem ? stem : "");
@@ -627,6 +689,23 @@ size_t formatCcPreset(const CcTemplate& tmpl, const char* stem, char* out, size_
             n = appendUInt(out, cap, n, vals[k]);
             pfx = "=";
         }
+        n = appendStr(out, cap, n, "\n");
+    }
+    // Append cc_a..cc_f (0xFE = Program, 0xFF = unassigned) when present.
+    if (ccFields) {
+        static const char* const kCcFieldNames[6] = {"cc_a", "cc_b", "cc_c", "cc_d", "cc_e", "cc_f"};
+        for (int i = 0; i < 6; ++i) {
+            if (ccFields[i] == 0xFF) continue;
+            n = appendStr(out, cap, n, kCcFieldNames[i]);
+            n = appendStr(out, cap, n, "=");
+            n = appendUInt(out, cap, n, unsigned(ccFields[i]));
+            n = appendStr(out, cap, n, "\n");
+        }
+    }
+    // Append program (0..127) when present (0xFF = Off/omitted).
+    if (program != 0xFF) {
+        n = appendStr(out, cap, n, "program=");
+        n = appendUInt(out, cap, n, unsigned(program));
         n = appendStr(out, cap, n, "\n");
     }
 

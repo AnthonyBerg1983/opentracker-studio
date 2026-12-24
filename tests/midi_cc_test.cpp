@@ -526,7 +526,7 @@ TEST(cc_template_parse_alpha_juno) {
     CHECK_EQ(tmpl.slots[0].cc, 1);
     CHECK(tmpl.slots[0].valid);
     CHECK(std::strcmp(tmpl.slots[21].label, "VCFCutoff") == 0);
-    CHECK_EQ(tmpl.slots[21].mode, CcSlotMode::Sysex);
+    CHECK_EQ(tmpl.slots[21].mode, CcSlotMode::SysEx);
     CHECK(tmpl.slots[21].valid);
     CHECK(!tmpl.slots[1].valid);    // undefined slot
     // msg tokens: F0 41 36 ch 23 20 01 10 vv F7
@@ -595,7 +595,7 @@ TEST(cc_template_removed_protocol_options_degrade) {
     CHECK_EQ(tmpl.slots[0].vvIndex, 2);
     CHECK_EQ(tmpl.slots[0].checksum, CcChecksum::kNone);
     CHECK_EQ(tmpl.slots[1].mode, CcSlotMode::Cc);
-    CHECK_EQ(tmpl.slots[2].mode, CcSlotMode::Cc);   // NRPN is gone too: a plain CC slot
+    CHECK_EQ(tmpl.slots[2].mode, CcSlotMode::Nrpn);   // mode=nrpn is now a native slot mode
     CHECK_EQ(tmpl.slots[2].cc, 7);
 
     // program / bank_msb / bank_lsb are ignored (template header and preset).
@@ -619,7 +619,7 @@ TEST(cc_template_build_sysex_7bit) {
     tmpl.deviceId = 0;
     tmpl.slotCount = 1;
     tmpl.slots[0].valid = true;
-    tmpl.slots[0].mode = CcSlotMode::Sysex;
+    tmpl.slots[0].mode = CcSlotMode::SysEx;
     tmpl.slots[0].min = 0;
     tmpl.slots[0].max = 127;
     tmpl.slots[0].checksum = CcChecksum::kNone;
@@ -657,7 +657,7 @@ TEST(cc_template_build_sysex_roland_checksum) {
     tmpl.deviceId = -1;
     tmpl.slotCount = 1;
     tmpl.slots[0].valid = true;
-    tmpl.slots[0].mode = CcSlotMode::Sysex;
+    tmpl.slots[0].mode = CcSlotMode::SysEx;
     tmpl.slots[0].min = 0;
     tmpl.slots[0].max = 127;
     tmpl.slots[0].checksum = CcChecksum::kRoland;
@@ -698,7 +698,7 @@ TEST(cc_template_scaling_signed_math) {
     tmpl.deviceId = -1;
     tmpl.slotCount = 1;
     tmpl.slots[0].valid = true;
-    tmpl.slots[0].mode = CcSlotMode::Sysex;
+    tmpl.slots[0].mode = CcSlotMode::SysEx;
     tmpl.slots[0].min = 0;
     tmpl.slots[0].max = 127;
     tmpl.slots[0].checksum = CcChecksum::kNone;
@@ -1532,7 +1532,7 @@ TEST(cc_preset_format_preserves_edited_over_default) {
     tmpl.values[0] = 23;
 
     char buf[256];
-    size_t n = formatCcPreset(tmpl, "TestSynth", buf, sizeof(buf));
+    size_t n = formatCcPreset(tmpl, "TestSynth", nullptr, 0xFF, buf, sizeof(buf));
     CHECK(n > 0);
 
     // Parse it back: values[0] must be 23 (the edited value), not 100 (default).
@@ -1718,7 +1718,7 @@ TEST(cc_preset_format_is_bounded_and_terminated) {
     CHECK(parseCcTemplate(ini, std::strlen(ini), t));
     char big[256];
     std::memset(big, 'x', sizeof(big));
-    const size_t n = formatCcPreset(t, "stem", big, sizeof(big));
+    const size_t n = formatCcPreset(t, "stem", nullptr, 0xFF, big, sizeof(big));
     CHECK(n > 0 && n < sizeof(big));
     CHECK_EQ(big[n], '\0');
 
@@ -1726,11 +1726,11 @@ TEST(cc_preset_format_is_bounded_and_terminated) {
     for (size_t cap = 1; cap < n + 1; ++cap) {
         char small[256];
         std::memset(small, 'x', sizeof(small));
-        CHECK_EQ(formatCcPreset(t, "stem", small, cap), 0u);
+        CHECK_EQ(formatCcPreset(t, "stem", nullptr, 0xFF, small, cap), 0u);
         CHECK_EQ(small[0], '\0');
         CHECK_EQ(small[cap], 'x');   // nothing written past cap
     }
-    CHECK_EQ(formatCcPreset(t, "stem", big, n + 1), n);
+    CHECK_EQ(formatCcPreset(t, "stem", nullptr, 0xFF, big, n + 1), n);
 }
 
 TEST(cc_field_slot_follows_the_displayed_label) {
@@ -1996,7 +1996,7 @@ TEST(cc_template_truncated_and_garbage_input_is_safe) {
     CcTemplate src;
     CHECK(parseCcTemplate(full.c_str(), full.size(), src));
     char preset[2048];
-    const size_t n = formatCcPreset(src, "full", preset, sizeof(preset));
+    const size_t n = formatCcPreset(src, "full", nullptr, 0xFF, preset, sizeof(preset));
     CHECK(n > 0);
     CcPreset p;
     for (size_t len = 0; len <= n; ++len) (void)parseCcPreset(preset, len, p);
@@ -2055,7 +2055,7 @@ TEST(cc_shipped_templates_parse_and_stay_on_the_wire_format) {
             CHECK(s.group < t.groupCount);
             CHECK(s.label[0] != 0);
             if (s.mode == CcSlotMode::Cc) CHECK(s.cc <= 127);
-            if (s.mode != CcSlotMode::Sysex) continue;
+            if (s.mode != CcSlotMode::SysEx) continue;
             CHECK(s.msgLen > 0);
             for (uint8_t v : {0, 1, 64, 127})
                 for (uint8_t ch : {0, 15}) {
@@ -2618,4 +2618,261 @@ TEST(cc_page2_group_navigation) {
     h.enc(1);                  // now edits slot 0 (DCO)
     CHECK_EQ(gCcTemplate.values[0], 21u);
     CHECK_EQ(gCcTemplate.values[1], 41u);
+}
+
+// ---- NRPN (mode=nrpn) -------------------------------------------------------
+
+TEST(cc_nrpn_7bit_parsing_and_emission) {
+    const char* ini =
+        "[slot.0]\nlabel=Cutoff\nmode=nrpn\nnrpn_msb=1\nnrpn_lsb=2\nnrpn_14bit=0\nmin=0\nmax=127\n";
+    CcTemplate t;
+    CHECK(parseCcTemplate(ini, std::strlen(ini), t));
+    CHECK_EQ(t.slots[0].mode, CcSlotMode::Nrpn);
+    CHECK_EQ(t.slots[0].nrpnMsb, 1u);
+    CHECK_EQ(t.slots[0].nrpnLsb, 2u);
+    CHECK(!t.slots[0].nrpn14Bit);
+
+    std::vector<std::vector<uint8_t>> out;
+    auto send = [&](const uint8_t* d, uint8_t n) { out.emplace_back(d, d + n); };
+
+    // 7-bit NRPN: CC 99, CC 98, CC 6 (data MSB).
+    CHECK(emitCcSlot(t, 0, 3, 64, send));
+    CHECK_EQ(out.size(), 3u);
+    CHECK((out[0] == std::vector<uint8_t>{0xB3, 99, 1}));
+    CHECK((out[1] == std::vector<uint8_t>{0xB3, 98, 2}));
+    CHECK((out[2] == std::vector<uint8_t>{0xB3, 6, 64}));
+
+    // Channel and value are masked.
+    out.clear();
+    CHECK(emitCcSlot(t, 0, 0x1F, 0xFF, send));
+    CHECK_EQ(out.size(), 3u);
+    CHECK((out[0] == std::vector<uint8_t>{0xBF, 99, 1}));
+    CHECK((out[2] == std::vector<uint8_t>{0xBF, 6, 0x7F}));
+
+    // Undefined slot / hidden template.
+    CHECK(!emitCcSlot(t, 1, 0, 0, send));
+    t.valid = false;
+    CHECK(!emitCcSlot(t, 0, 0, 0, send));
+}
+
+TEST(cc_nrpn_14bit_parsing_and_emission) {
+    const char* ini =
+        "[slot.0]\nlabel=Cutoff\nmode=nrpn\nnrpn_msb=10\nnrpn_lsb=20\nnrpn_14bit=1\nmin=0\nmax=16383\n";
+    CcTemplate t;
+    CHECK(parseCcTemplate(ini, std::strlen(ini), t));
+    CHECK_EQ(t.slots[0].mode, CcSlotMode::Nrpn);
+    CHECK_EQ(t.slots[0].nrpnMsb, 10u);
+    CHECK_EQ(t.slots[0].nrpnLsb, 20u);
+    CHECK(t.slots[0].nrpn14Bit);
+
+    std::vector<std::vector<uint8_t>> out;
+    auto send = [&](const uint8_t* d, uint8_t n) { out.emplace_back(d, d + n); };
+
+    // Endpoints: 0 -> min (0), 127 -> max (16383).
+    CHECK(emitCcSlot(t, 0, 0, 0, send));
+    CHECK_EQ(out.size(), 4u);
+    CHECK((out[0] == std::vector<uint8_t>{0xB0, 99, 10}));
+    CHECK((out[1] == std::vector<uint8_t>{0xB0, 98, 20}));
+    CHECK((out[2] == std::vector<uint8_t>{0xB0, 6, 0}));
+    CHECK((out[3] == std::vector<uint8_t>{0xB0, 38, 0}));
+
+    out.clear();
+    CHECK(emitCcSlot(t, 0, 0, 127, send));
+    CHECK_EQ(out.size(), 4u);
+    CHECK((out[0] == std::vector<uint8_t>{0xB0, 99, 10}));
+    CHECK((out[1] == std::vector<uint8_t>{0xB0, 98, 20}));
+    CHECK((out[2] == std::vector<uint8_t>{0xB0, 6, 127}));
+    CHECK((out[3] == std::vector<uint8_t>{0xB0, 38, 127}));
+
+    // Mid-range: 64 -> ~8192 (round(64 * 16383 / 127) = 8256 -> MSB 64, LSB 64).
+    out.clear();
+    CHECK(emitCcSlot(t, 0, 0, 64, send));
+    CHECK_EQ(out.size(), 4u);
+    CHECK((out[2] == std::vector<uint8_t>{0xB0, 6, 64}));
+    CHECK((out[3] == std::vector<uint8_t>{0xB0, 38, 64}));
+}
+
+TEST(cc_nrpn_sequencer_fx_emits_identical_packets) {
+    Harness h;
+    App& a = *h.app;
+    a.setCurrentInstrument(kFirstMidiInstrument);   // Ch1 owns the template
+    const char* ini =
+        "[slot.0]\nlabel=S0\nmode=nrpn\nnrpn_msb=1\nnrpn_lsb=2\nnrpn_14bit=0\nmin=0\nmax=127\n";
+    CHECK(parseCcTemplate(ini, std::strlen(ini), gCcTemplate));
+    gCcTemplate.ownerChannel = 0;
+
+    // CC A (letter 0) on Ch1 -> slot 0 -> NRPN packets.
+    const std::vector<uint8_t> own = playCcFxLetters(h, 0);
+    const std::vector<uint8_t> want = {0xB0, 99, 1, 0xB0, 98, 2, 0xB0, 6, 100,
+                                       0xB0, 5, 100, 0xB0, 7, 100, 0xB0, 11, 100,
+                                       0xB0, 64, 100, 0xC0, 100};
+    CHECK(own == want);
+
+    // Ch10 (not the owner): raw stock CC numbers, no NRPN output.
+    const std::vector<uint8_t> other = playCcFxLetters(h, 9);
+    const std::vector<uint8_t> wantOther = {0xB9, 1, 100, 0xB9, 5, 100, 0xB9, 7, 100,
+                                            0xB9, 11, 100, 0xB9, 64, 100, 0xC9, 100};
+    CHECK(other == wantOther);
+    for (uint8_t b : other) CHECK(b != 0xF0 && b != 0xF7);
+
+    resetCcTemplate(gCcTemplate);
+}
+
+// ---- INIT overwrite protection ----------------------------------------------
+
+TEST(cc_page2_init_overwrite_protection) {
+    Harness h;
+    App& a = *h.app;
+    IStorage& fs = *a.hal().storage;
+    fs.mkdir("Patches");
+    fs.mkdir("Patches/MIDI");
+    fs.mkdir("Patches/MIDI/alpha_juno");
+    seedTestCcTemplates(*a.hal().storage);
+
+    a.setCurrentInstrument(kFirstMidiInstrument);
+    CHECK(a.loadCcTemplateForInstrument("alpha_juno"));
+    h.tap(btn::InstrParams);
+    h.tap(btn::InstrParams);   // Page 2, Templates list
+    h.tap(btn::F1);            // column 0 -> Presets (INIT highlighted)
+
+    // INIT.ccpre does not exist yet: F3 Save is enabled.
+    CHECK(a.ui.bar.label[2].enabled);
+    gCcTemplate.values[0] = 11;
+    h.tap(btn::F3);
+    CHECK(fs.exists("Patches/MIDI/alpha_juno/INIT.ccpre"));
+
+    // INIT.ccpre now exists: F3 Save is disabled.
+    h.run(20);
+    CHECK(!a.ui.bar.label[2].enabled);
+    gCcTemplate.values[0] = 99;
+    h.tap(btn::F3);
+    h.run(50);
+    // The save was refused: INIT.ccpre still holds the old value.
+    CHECK_EQ(gCcTemplate.values[0], 99);   // unchanged locally (save refused)
+
+    // preset_02 (slot 1) remains freely savable.
+    h.tap(btn::Down);
+    CHECK(a.ui.bar.label[2].enabled);
+    gCcTemplate.values[0] = 42;
+    h.tap(btn::F3);
+    CHECK(fs.exists("Patches/MIDI/alpha_juno/preset_02.ccpre"));
+}
+
+// ---- Full .ccpre state (cc_a..cc_f + program) -------------------------------
+
+TEST(cc_preset_round_trip_cc_fields_and_program) {
+    Harness h;
+    App& a = *h.app;
+    IStorage& fs = *a.hal().storage;
+    fs.mkdir("Patches");
+    fs.mkdir("Patches/MIDI");
+    fs.mkdir("Patches/MIDI/multi_slot");
+    writeText(fs, "Patches/MIDI/multi_slot.ccmap",
+              R"(name=Multi
+[slot.0]
+label=P0
+cc=1
+[slot.2]
+label=P2
+cc=2
+[slot.4]
+label=P4
+cc=4
+[slot.8]
+label=P8
+cc=8
+[slot.13]
+label=P13
+cc=13
+)");
+
+    a.setCurrentInstrument(kFirstMidiInstrument);
+    CHECK(a.loadCcTemplateForInstrument("multi_slot"));
+
+    // Set cc_a..cc_f (cc_a = Program sentinel 0xFE) and program=42.
+    MidiInstrument mi = a.project.midiInstrument(0);
+    mi.cc[0] = kTemplateProgramSlot;   // Program
+    mi.cc[1] = 2;
+    mi.cc[2] = 4;
+    mi.cc[3] = 8;
+    mi.cc[4] = 13;
+    mi.cc[5] = 0xFF;                   // unassigned (0xFF)
+    a.project.setMidiInstrument(0, mi);
+    // stepProgram(1) from Off (0xFF) goes to 0, then increments: 43 calls -> 42.
+    for (int i = 0; i < 43; ++i) a.stepProgram(1);
+    a.markProjectDirty();
+
+    // Save preset_02.
+    h.tap(btn::InstrParams);
+    h.tap(btn::InstrParams);   // Page 2
+    h.tap(btn::F1);            // Presets
+    h.tap(btn::Down);          // preset_02
+    gCcTemplate.values[0] = 7;
+    h.tap(btn::F3);
+    CHECK(fs.exists("Patches/MIDI/multi_slot/preset_02.ccpre"));
+
+    // Mutate the instrument state, then reload preset_02.
+    mi.cc[0] = 5;
+    mi.cc[1] = 99;
+    mi.cc[5] = 0xFF;
+    a.project.setMidiInstrument(0, mi);
+    a.stepProgram(1);   // program 0
+    a.markProjectDirty();
+
+    h.tap(btn::F2);            // Load preset_02
+    h.run(200);
+    const MidiInstrument after = a.project.midiInstrument(0);
+    CHECK_EQ(after.cc[0], kTemplateProgramSlot);
+    CHECK_EQ(after.cc[1], 2u);
+    CHECK_EQ(after.cc[2], 4u);
+    CHECK_EQ(after.cc[3], 8u);
+    CHECK_EQ(after.cc[4], 13u);
+    CHECK_EQ(after.cc[5], 0xFFu);
+    CHECK_EQ(a.midiChProgram(0), 42u);
+}
+
+TEST(cc_preset_legacy_without_cc_fields_loads_cleanly) {
+    Harness h;
+    App& a = *h.app;
+    IStorage& fs = *a.hal().storage;
+    fs.mkdir("Patches");
+    fs.mkdir("Patches/MIDI");
+    fs.mkdir("Patches/MIDI/legacy_synth");
+    writeText(fs, "Patches/MIDI/legacy_synth.ccmap",
+              R"(name=Legacy
+[slot.0]
+label=Cut
+cc=74
+[slot.1]
+label=Res
+cc=71
+)");
+
+    const char* legacy = R"([preset]
+template=legacy_synth
+v0=64
+v1=32
+)";
+    writeText(fs, "Patches/MIDI/legacy_synth/legacy.ccpre", legacy);
+
+    a.setCurrentInstrument(kFirstMidiInstrument);
+    CHECK(a.loadCcTemplateForInstrument("legacy_synth"));
+
+    MidiInstrument mi = a.project.midiInstrument(0);
+    mi.cc[0] = 7;
+    a.project.setMidiInstrument(0, mi);
+    // program=0 via stepProgram(1) from Off (0xFF -> 0).
+    a.stepProgram(1);
+    a.markProjectDirty();
+
+    // loadCcPreset resolves by stem; use the preset name "legacy".
+    CHECK(a.loadCcPreset("legacy"));
+    h.run(200);
+    const MidiInstrument after = a.project.midiInstrument(0);
+    // cc[0] and program untouched (legacy file carries no cc fields).
+    CHECK_EQ(after.cc[0], 7u);
+    CHECK_EQ(a.midiChProgram(0), 0u);
+    // Slot values were still recalled.
+    CHECK_EQ(gCcTemplate.values[0], 64u);
+    CHECK_EQ(gCcTemplate.values[1], 32u);
 }

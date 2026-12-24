@@ -532,9 +532,12 @@ void InstrumentScreen::refreshBar() {
             // F6 Prog +, F8 Back; F4 / F7 unused.
             const bool has = a.hasCcTemplate();
             const bool canLoad = col0Presets_ ? (has && presetSaved()) : templateCount_ > 0;
+            // INIT (slot 0) may be saved once; once INIT.ccpre exists it is
+            // read-only. Slots 1..15 remain freely overwritable.
+            const bool canSave = has && !(col0Presets_ && presetSel_ == 0 && (presetMask_ & 1u) != 0);
             b.set(0, col0Presets_ ? "Templates" : "Presets", "", has);
             b.set(1, "Load", "", canLoad);
-            b.set(2, "Save", "", has);
+            b.set(2, "Save", "", canSave);
             b.set(4, "Prog -", "", has);
             b.set(5, "Prog +", "", has);
             b.set(7, "Back");
@@ -636,8 +639,10 @@ void InstrumentScreen::adjustHighlighted(int d, bool push) {
 }
 
 // Save: writes the highlighted preset slot (the slot last highlighted in the
-// Presets list when the Templates list is shown).
+// Presets list when the Templates list is shown). INIT (slot 0) is read-only
+// once INIT.ccpre exists.
 void InstrumentScreen::savePreset() {
+    if (col0Presets_ && presetSel_ == 0 && (presetMask_ & 1u) != 0) return;
     if (!app_.saveCcPreset(kPresetNames[presetSel_])) return;
     scanPresets();
     col0Presets_ = true;

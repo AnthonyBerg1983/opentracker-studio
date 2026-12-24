@@ -171,7 +171,10 @@ bool App::saveCcPreset(const char* name) {
     if (jobBusy()) finishJob();
 
     char* buf = reinterpret_cast<char*>(mem_.scratch);
-    const size_t n = formatCcPreset(gCcTemplate, midiChTemplate_[activeMidiChannel()], buf, kCcFileMax);
+    const int ch = activeMidiChannel();
+    const MidiInstrument mi = ch >= 0 ? project.midiInstrument(ch) : MidiInstrument{};
+    const size_t n = formatCcPreset(gCcTemplate, midiChTemplate_[activeMidiChannel()], mi.cc,
+                                    ch >= 0 ? midiChProgram_[ch] : 0xFF, buf, kCcFileMax);
     if (n == 0) return false;
 
     // mkdir is single-level: Patches, Patches/MIDI, then the template folder.
@@ -225,6 +228,30 @@ bool App::loadCcPreset(const char* name) {
         if (parsed.has(i) && gCcTemplate.slots[i].valid)
             gCcTemplate.values[i] = parsed.values[i];
     }
+
+    // Apply cc_a..cc_f and program when the file carries them (legacy files
+    // without those keys leave the instrument's state untouched).
+    if (ch >= 0 && parsed.ccFieldMask != 0) {
+        MidiInstrument mi = project.midiInstrument(ch);
+        bool dirty = false;
+        for (int i = 0; i < 6; ++i) {
+            if (!(parsed.ccFieldMask & uint8_t(1u << i))) continue;
+            const uint8_t s = parsed.ccField[i];
+            if (s == 0xFF || s == kTemplateProgramSlot ||
+                (s < kCcTemplateMaxSlots && gCcTemplate.slots[s].valid)) {
+                if (mi.cc[i] != s) { mi.cc[i] = s; dirty = true; }
+            }
+        }
+        if ((parsed.ccFieldMask & uint8_t(1u << 6)) && parsed.program != 0xFF &&
+            midiChProgram_[ch] != parsed.program) {
+            midiChProgram_[ch] = parsed.program;
+            dirty = true;
+        }
+        if (dirty) {
+            project.setMidiInstrument(ch, mi);
+            markProjectDirty();
+        }
+    }
     markProjectDirty();
 
     startCcRecall(uint8_t(ch));
@@ -259,8 +286,12 @@ void App::tickCcRecall() {
         const CcSlot& slot = gCcTemplate.slots[s];
         if (!slot.valid) continue;
         if (slot.flags & 0x01) continue;   // skip_recall
-        // One SysEx slot per tick, up to 2 native CC slots.
-        sent += slot.mode == CcSlotMode::Cc ? 1 : 2;
+        // One SysEx slot per tick, up to 2 native CC slots; NRPN slots cost
+        // 3 packets (7-bit) or 4 packets (14-bit) toward the burst budget.
+        int cost = 1;
+        if (slot.mode == CcSlotMode::Nrpn) cost = slot.nrpn14Bit ? 4 : 3;
+        else if (slot.mode != CcSlotMode::Cc) cost = 2;
+        sent += cost;
         sendCcSlot(s, gCcTemplate.values[s]);
     }
 
