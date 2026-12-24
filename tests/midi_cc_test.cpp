@@ -2207,7 +2207,7 @@ TEST(cc_preset_overwrite_survives_strict_rename_and_leaves_no_tmp) {
     CHECK_EQ(entries, 1);
 }
 
-TEST(cc_page2_soft_keys_and_sixteen_fixed_preset_slots) {
+TEST(cc_page2_soft_keys_and_dynamic_presets) {
     Harness h;
     App& a = *h.app;
     seedTestCcTemplates(*a.hal().storage);
@@ -2220,16 +2220,16 @@ TEST(cc_page2_soft_keys_and_sixteen_fixed_preset_slots) {
     h.tap(btn::InstrParams);
     h.tap(btn::InstrParams);   // Page 2, Templates list
 
-    // Soft keys: F1 Presets, F2 Load, F3 Save, F4 -, F5 Prog -, F6 Prog +, F7 -, F8 Back.
-    const char* const labels[8] = {"Presets", "Load", "Save", "", "Prog -", "Prog +", "", "Back"};
+    // Soft keys: F1 Presets, F2 Load, F3 Save, F4 Save As, F5 Prog -, F6 Prog +, F8 Back.
+    const char* const labels[8] = {"Presets", "Load", "Save", "Save As", "Prog -", "Prog +", "Panic", "Back"};
     for (int i = 0; i < 8; ++i) CHECK_EQ(std::strcmp(a.ui.bar.label[i].top, labels[i]), 0);
 
-    // F4 and F7 do nothing; F5 / F6 step the 2-byte Program Change.
+    // F7 sends MIDI Panic; F5 / F6 step the 2-byte Program Change.
     h.midi.sent.clear();
-    h.tap(btn::F4);
     h.tap(btn::F7);
     h.run(50);
-    CHECK(h.midi.sent.empty());
+    CHECK(!h.midi.sent.empty());
+    h.midi.sent.clear();
     CHECK_EQ(std::strcmp(a.ui.bar.label[7].top, "Back"), 0);   // still on Page 2
     h.tap(btn::F5);
     CHECK((h.midi.sent == std::vector<uint8_t>{0xC0, 127}));   // Off, down -> 127
@@ -2250,98 +2250,74 @@ TEST(cc_page2_soft_keys_and_sixteen_fixed_preset_slots) {
                      &n);
         return n;
     };
-    auto slot = [&](int n) {
-        char path[64];
-        if (n == 1) std::snprintf(path, sizeof(path), "Patches/MIDI/alpha_juno/INIT.ccpre");
-        else std::snprintf(path, sizeof(path), "Patches/MIDI/alpha_juno/preset_%02d.ccpre", n);
+    auto slotExists = [&](const char* name) {
+        char path[96];
+        std::snprintf(path, sizeof(path), "Patches/MIDI/alpha_juno/%s.ccpre", name);
         return h.fs.exists(path);
     };
 
-    // Save in the Templates list writes the highlighted slot (preset_01 at first)
-    // and shows the Presets list.
+    // INIT is pinned at index 0; F3 Save is disabled on INIT.
+    h.tap(btn::F1);   // column 0 -> Presets (INIT highlighted)
+    CHECK_EQ(instrScreen(h).presetSel(), 0);
+    CHECK(!a.ui.bar.label[2].enabled);   // F3 Save disabled on INIT
+    CHECK(a.ui.bar.label[3].enabled);    // F4 Save As enabled
+
+    // Save INIT via F4 Save As -> creates "MyInit.ccpre" (not INIT.ccpre).
     gCcTemplate.values[0] = 11;
-    h.tap(btn::F3);
-    CHECK_EQ(count(), 1);
-    CHECK(slot(1));
+    h.tap(btn::F4);   // F4 Save As opens keyboard
+    CHECK(h.app->ui.kb.isOpen());
+    h.app->ui.kb.setTextForTest("MyInit");
+    h.tap(btn::F8);   // confirm
+    h.run(50);
+    CHECK(!h.app->ui.kb.isOpen());
+    CHECK(slotExists("MyInit"));
     CHECK_EQ(std::strcmp(a.ui.bar.label[0].top, "Templates"), 0);
 
-    // The Presets list always offers all sixteen slots, saved or not: the jog
-    // reaches the last one and every name is drawn while it is highlighted.
-    h.run(20);
+    // The Presets list now shows INIT + MyInit.
     h.tap(btn::F1);   // Templates ...
-    h.tap(btn::F1);   // ... and back to Presets (highlight is kept)
-    // Slot 1 is INIT; slots 2..16 are preset_02..preset_16 (never preset_01).
+    h.tap(btn::F1);   // ... and back to Presets
     CHECK(h.disp.lastHasText("INIT"));
+    CHECK(h.disp.lastHasText("MyInit"));
     CHECK(!h.disp.lastHasText("preset_01"));
-    for (int s = 2; s <= 16; ++s) {
-        h.tap(btn::Down);
-        h.run(5);
-        char expected[24];
-        std::snprintf(expected, sizeof(expected), "preset_%02d", s);
-        CHECK(h.disp.lastHasText(expected));
-    }
-    for (int i = 0; i < 20; ++i) h.tap(btn::Down);   // clamps at the last slot
-    h.run(20);
-    CHECK(h.disp.lastHasText("preset_16"));
-    for (int i = 0; i < 20; ++i) h.tap(btn::Up);     // clamps at the first slot
-    h.run(20);
-    CHECK(h.disp.lastHasText("INIT"));
-    CHECK(h.disp.lastHasText("preset_09"));
-    CHECK(h.disp.lastHasText("preset_10"));
 
-    // Load needs a saved slot: preset_02 is empty, so F2 and the jog push do nothing.
+    // Move to MyInit (index 1): F3 Save now enabled.
     h.tap(btn::Down);
-    gCcTemplate.values[0] = 5;
-    CHECK(!a.ui.bar.label[1].enabled);
-    h.tap(btn::F2);
-    h.tap(btn::EncPush);
-    h.run(100);
-    CHECK(h.midi.sent.empty());
-    CHECK_EQ(gCcTemplate.values[0], 5);
+    h.run(5);
+    CHECK_EQ(instrScreen(h).presetSel(), 1);
+    CHECK(a.ui.bar.label[2].enabled);   // F3 Save enabled on custom preset
 
-    // Save straight into an empty slot further down: preset_04.
-    h.tap(btn::Down);
-    h.tap(btn::Down);
+    // Save straight into MyInit: overwrites it in place.
     gCcTemplate.values[0] = 22;
     h.tap(btn::F3);
-    CHECK_EQ(count(), 2);
-    CHECK(slot(4));
-    CHECK(!slot(2));
-    CHECK(a.ui.bar.label[1].enabled);
+    CHECK_EQ(count(), 1);
+    CHECK(slotExists("MyInit"));
+    CHECK(a.ui.bar.label[1].enabled);   // F2 Load enabled
+
+    // Load recalls MyInit into gCcTemplate.
+    gCcTemplate.values[0] = 5;
+    h.tap(btn::F2);
+    h.run(100);
+    CHECK_EQ(gCcTemplate.values[0], 22);   // MyInit was recalled
 
     // Save on a saved slot overwrites it (strict rename, no .tmp left behind).
     gCcTemplate.values[0] = 99;
     h.tap(btn::F3);
-    CHECK_EQ(count(), 2);
+    CHECK_EQ(count(), 1);
     gCcTemplate.values[0] = 0;
     h.tap(btn::F2);
     h.run(200);
-    CHECK_EQ(gCcTemplate.values[0], 99);   // preset_04 was overwritten and is recalled
+    CHECK_EQ(gCcTemplate.values[0], 99);   // MyInit was overwritten and is recalled
 
-    // Load a different saved slot: preset_01 still holds its own value.
-    for (int i = 0; i < 3; ++i) h.tap(btn::Up);
-    h.tap(btn::F2);
-    h.run(200);
-    CHECK_EQ(gCcTemplate.values[0], 11);
-
-    // The top slot (bit 15 of the 16-bit mask): empty, then saved, loaded and overwritten.
-    for (int i = 0; i < 20; ++i) h.tap(btn::Down);
-    CHECK(!a.ui.bar.label[1].enabled);
+    // INIT remains read-only: F3 disabled when INIT highlighted.
+    h.tap(btn::Up);   // back to INIT (index 0)
+    h.run(5);
+    CHECK_EQ(instrScreen(h).presetSel(), 0);
+    CHECK(!a.ui.bar.label[2].enabled);   // F3 Save disabled on INIT
     gCcTemplate.values[0] = 77;
     h.tap(btn::F3);
-    CHECK(slot(16));
-    CHECK(!slot(3));
-    CHECK_EQ(count(), 3);
-    CHECK(a.ui.bar.label[1].enabled);
-    gCcTemplate.values[0] = 88;
-    h.tap(btn::F3);   // overwrite under strict rename
-    CHECK_EQ(count(), 3);
-    gCcTemplate.values[0] = 0;
-    h.tap(btn::EncPush);
-    h.run(200);
-    CHECK_EQ(gCcTemplate.values[0], 88);
-    CHECK(slot(1) && slot(4) && slot(16));   // the others are untouched
-    for (int n : {2, 3, 5, 15}) CHECK(!slot(n));
+    h.run(50);
+    CHECK(!slotExists("INIT"));   // INIT.ccpre was NOT created
+    CHECK_EQ(gCcTemplate.values[0], 77);   // unchanged locally (save refused)
 }
 
 // ---- 1:1 discrete range stepping -------------------------------------------
@@ -2735,27 +2711,57 @@ TEST(cc_page2_init_overwrite_protection) {
     h.tap(btn::InstrParams);   // Page 2, Templates list
     h.tap(btn::F1);            // column 0 -> Presets (INIT highlighted)
 
-    // INIT.ccpre does not exist yet: F3 Save is enabled.
-    CHECK(a.ui.bar.label[2].enabled);
-    gCcTemplate.values[0] = 11;
-    h.tap(btn::F3);
-    CHECK(fs.exists("Patches/MIDI/alpha_juno/INIT.ccpre"));
+    // INIT is pinned at index 0; F3 Save is disabled on INIT.
+    CHECK_EQ(instrScreen(h).presetSel(), 0);
+    CHECK(!a.ui.bar.label[2].enabled);   // F3 Save disabled on INIT
+    CHECK(a.ui.bar.label[3].enabled);    // F4 Save As enabled
 
-    // INIT.ccpre now exists: F3 Save is disabled.
-    h.run(20);
-    CHECK(!a.ui.bar.label[2].enabled);
+    // F4 Save As with name "INIT" is refused (read-only).
+    gCcTemplate.values[0] = 11;
+    h.tap(btn::F4);
+    CHECK(h.app->ui.kb.isOpen());
+    h.app->ui.kb.setTextForTest("INIT");
+    h.tap(btn::F8);   // confirm
+    h.run(50);
+    CHECK(!h.app->ui.kb.isOpen());
+    CHECK(!fs.exists("Patches/MIDI/alpha_juno/INIT.ccpre"));   // INIT not created
+    CHECK_EQ(gCcTemplate.values[0], 11);   // unchanged locally
+
+    // F4 Save As with name "init" (lowercase) is also refused.
+    h.tap(btn::F4);
+    CHECK(h.app->ui.kb.isOpen());
+    h.app->ui.kb.setTextForTest("init");
+    h.tap(btn::F8);   // confirm
+    h.run(50);
+    CHECK(!h.app->ui.kb.isOpen());
+    CHECK(!fs.exists("Patches/MIDI/alpha_juno/init.ccpre"));
+
+    // F3 Save on INIT does nothing.
     gCcTemplate.values[0] = 99;
     h.tap(btn::F3);
     h.run(50);
-    // The save was refused: INIT.ccpre still holds the old value.
+    CHECK(!fs.exists("Patches/MIDI/alpha_juno/INIT.ccpre"));
     CHECK_EQ(gCcTemplate.values[0], 99);   // unchanged locally (save refused)
 
-    // preset_02 (slot 1) remains freely savable.
+    // F4 Save As with a custom name works: creates "MyPreset.ccpre".
+    h.tap(btn::F4);
+    CHECK(h.app->ui.kb.isOpen());
+    h.app->ui.kb.setTextForTest("MyPreset");
+    h.tap(btn::F8);   // confirm
+    h.run(50);
+    CHECK(!h.app->ui.kb.isOpen());
+    CHECK(fs.exists("Patches/MIDI/alpha_juno/MyPreset.ccpre"));
+
+    // Move to MyPreset (index 1): F3 Save now enabled.
     h.tap(btn::Down);
-    CHECK(a.ui.bar.label[2].enabled);
+    h.run(5);
+    CHECK_EQ(instrScreen(h).presetSel(), 1);
+    CHECK(a.ui.bar.label[2].enabled);   // F3 Save enabled on custom preset
+
+    // F3 Save overwrites MyPreset in place.
     gCcTemplate.values[0] = 42;
     h.tap(btn::F3);
-    CHECK(fs.exists("Patches/MIDI/alpha_juno/preset_02.ccpre"));
+    CHECK(fs.exists("Patches/MIDI/alpha_juno/MyPreset.ccpre"));
 }
 
 // ---- Full .ccpre state (cc_a..cc_f + program) -------------------------------
@@ -2802,13 +2808,17 @@ cc=13
     for (int i = 0; i < 43; ++i) a.stepProgram(1);
     a.markProjectDirty();
 
-    // Save preset_02.
+    // Save preset_02 via F4 Save As.
     h.tap(btn::InstrParams);
     h.tap(btn::InstrParams);   // Page 2
     h.tap(btn::F1);            // Presets
-    h.tap(btn::Down);          // preset_02
     gCcTemplate.values[0] = 7;
-    h.tap(btn::F3);
+    h.tap(btn::F4);            // F4 Save As -> keyboard
+    CHECK(h.app->ui.kb.isOpen());
+    h.app->ui.kb.setTextForTest("preset_02");
+    h.tap(btn::F8);            // confirm
+    h.run(50);
+    CHECK(!h.app->ui.kb.isOpen());
     CHECK(fs.exists("Patches/MIDI/multi_slot/preset_02.ccpre"));
 
     // Mutate the instrument state, then reload preset_02.
@@ -2875,4 +2885,85 @@ v1=32
     // Slot values were still recalled.
     CHECK_EQ(gCcTemplate.values[0], 64u);
     CHECK_EQ(gCcTemplate.values[1], 32u);
+}
+
+TEST(cc_init_preset_loads_via_f2_while_save_stays_disabled) {
+    Harness h;
+    App& a = *h.app;
+    IStorage& fs = *a.hal().storage;
+    fs.mkdir("Patches");
+    fs.mkdir("Patches/MIDI");
+    fs.mkdir("Patches/MIDI/alpha_juno");
+    seedTestCcTemplates(fs);
+
+    // Seed an existing INIT.ccpre on disk.
+    writeText(fs, "Patches/MIDI/alpha_juno/INIT.ccpre",
+              R"([preset]
+template=alpha_juno
+v0=88
+)");
+
+    a.setCurrentInstrument(kFirstMidiInstrument);
+    CHECK(a.loadCcTemplateForInstrument("alpha_juno"));
+    gCcTemplate.values[0] = 12;
+
+    h.tap(btn::InstrParams);
+    h.tap(btn::InstrParams);   // Page 2
+    h.tap(btn::F1);            // Presets (INIT selected at index 0)
+
+    // INIT exists on disk: F2 Load must be enabled, F3 Save must be disabled.
+    CHECK_EQ(instrScreen(h).presetSel(), 0);
+    CHECK(a.ui.bar.label[1].enabled);    // F2 Load enabled
+    CHECK(!a.ui.bar.label[2].enabled);   // F3 Save disabled (INIT is read-only)
+
+    // Pressing F2 Load recalls INIT.ccpre (v0 -> 88).
+    h.tap(btn::F2);
+    h.run(200);
+    CHECK_EQ(gCcTemplate.values[0], 88u);
+}
+
+// ---- Page 2 MIDI F7 Panic ---------------------------------------------------
+
+TEST(cc_page2_f7_panic_sends_all_notes_off_and_stops_recall) {
+    Harness h;
+    App& a = *h.app;
+    a.cfg.midiOut = 1;   // USB out
+    a.setCurrentInstrument(kFirstMidiInstrument + 0);   // Ch1 -> channel 0
+    seedTestCcTemplates(*a.hal().storage);
+    CHECK(a.loadCcTemplateForInstrument("alpha_juno"));
+
+    // Enter the instrument screen, then Page 2.
+    h.tap(btn::InstrParams);
+    h.tap(btn::InstrParams);   // Page 2
+    InstrumentScreen& s = instrScreen(h);
+    CHECK_EQ(s.mode, 3);
+
+    // F7 bar label is "Panic" and always enabled, before and after loading a template.
+    CHECK(std::strcmp(a.ui.bar.label[6].top, "Panic") == 0);
+    CHECK(a.ui.bar.label[6].enabled);
+
+    // Save then load a .ccpre preset to start a recall.
+    CHECK(a.saveCcPreset("preset_01"));
+    CHECK(a.loadCcPreset("preset_01"));
+
+    // Tap F7 Panic: stops recall and sends 48 packets (3 CCs x 16 channels).
+    h.midi.sent.clear();
+    h.tap(btn::F7);
+    CHECK_EQ(h.midi.sent.size(), 144u);
+
+    // Verify the packet stream: [0xB0|ch, 120, 0], [0xB0|ch, 121, 0], [0xB0|ch, 123, 0] for ch 0..15.
+    size_t n = 0;
+    for (uint8_t ch = 0; ch < 16; ++ch) {
+        for (uint8_t cc : {uint8_t(120), uint8_t(121), uint8_t(123)}) {
+            CHECK_EQ(h.midi.sent[n++], uint8_t(0xB0u | ch));
+            CHECK_EQ(h.midi.sent[n++], cc);
+            CHECK_EQ(h.midi.sent[n++], uint8_t(0));
+        }
+    }
+    CHECK_EQ(n, h.midi.sent.size());
+
+    // Subsequent tickCcRecall() calls emit no further preset recall packets.
+    h.midi.sent.clear();
+    for (int i = 0; i < 50; ++i) a.tickCcRecall();
+    CHECK(h.midi.sent.empty());
 }

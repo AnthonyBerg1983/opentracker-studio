@@ -1,3 +1,4 @@
+#include <cstdlib>
 // OpenTracker simulator -- IMidiPort. With ALSA (OT_SIM_ALSA) it creates an
 // ALSA sequencer client "OpenTracker" with two virtual duplex ports,
 // "OpenTracker DIN" and "OpenTracker USB"; connect them with aconnect or a DAW.
@@ -15,7 +16,7 @@ public:
     HostMidi();
     ~HostMidi() override;
     bool open();   // false -> null port
-    bool active() const { return impl_ != nullptr; }
+    bool active() const { return impl_ != nullptr || std::getenv("OT_SIM_MIDI_LOG") != nullptr; }
     bool send(ot::MidiPortId port, const uint8_t* data, uint32_t len) override;
     uint32_t receive(ot::MidiPortId port, uint8_t* dst, uint32_t cap) override;
 

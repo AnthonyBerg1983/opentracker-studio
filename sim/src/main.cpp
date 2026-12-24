@@ -308,6 +308,7 @@ int runInteractive(Machine& m, const Options& o) {
         m.step();
         const uint32_t now = SDL_GetTicks();
         if (o.quitAfterMs >= 0 && long(now) >= o.quitAfterMs) quit = true;
+        if (std::getenv("OT_SIM_MIDI_LOG") && m.app && m.app->cfg.midiOut == 0) { m.app->cfg.midiOut = 3; m.app->applySequencerSettings(); }
         if (now - lastPresent >= 16) {
             lastPresent = now;
             m.display.frontCopy(fb.data());

@@ -231,6 +231,9 @@ public:
     void close() { open_ = false; }
     bool isOpen() const { return open_; }
     const char* text() const { return text_; }
+#if !OT_TARGET_DEVICE
+    void setTextForTest(const char* s) { int i = 0; while (s && s[i] && i < int(sizeof(text_)) - 1) { text_[i] = s[i]; ++i; } text_[i] = 0; cursor_ = i; selAll_ = false; }
+#endif
     // Returns true if the event was consumed.
     bool onButton(uint8_t id, uint8_t state);
     void onPad(uint8_t pad, uint8_t state);

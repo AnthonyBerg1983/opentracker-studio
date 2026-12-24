@@ -17,7 +17,7 @@
 #                    sim/third_party/rom_fonts.inc); needs python3 + Pillow
 # make export-sinc-table -> regenerate the committed weight table of the 44.1 kHz export
 #                    (src/core/audio/export_sinc_table.inc); needs python3
-VERSION   ?= 2.2.9
+VERSION   ?= 1.0.0
 BUILD     := build
 # Image file names must be exactly 24 characters (like the stock
 # "PolyendTracker_1.9.2.ptf"): the device's update bootloader rejected a
@@ -31,7 +31,7 @@ BUILD     := build/selftest
 DEFS_EXTRA := -DOT_FORCE_SELFTEST=1
 PTF_NAME  := PolyendTracker_OTst$(DIAG_N).ptf
 else
-PTF_NAME  := PolyendTrackerOTv$(VERNUM).ptf
+PTF_NAME  := PolyendTrackerOTS$(VERNUM).ptf
 endif
 # LMEM system cache for the SDRAM (src/hal/sdram_cache.h): 1 = on (boot self-test
 # can still turn it off), 0 = never enabled. Own build dir so objects never mix.

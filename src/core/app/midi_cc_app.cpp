@@ -173,7 +173,7 @@ bool App::saveCcPreset(const char* name) {
     char* buf = reinterpret_cast<char*>(mem_.scratch);
     const int ch = activeMidiChannel();
     const MidiInstrument mi = ch >= 0 ? project.midiInstrument(ch) : MidiInstrument{};
-    const size_t n = formatCcPreset(gCcTemplate, midiChTemplate_[activeMidiChannel()], mi.cc,
+    const size_t n = formatCcPreset(gCcTemplate, ch >= 0 ? midiChTemplate_[ch] : "", mi.cc,
                                     ch >= 0 ? midiChProgram_[ch] : 0xFF, buf, kCcFileMax);
     if (n == 0) return false;
 
@@ -299,6 +299,19 @@ void App::tickCcRecall() {
         recall_.active = false;
     else
         recall_.waitTicks = 1;   // ~5-10 ms gap
+}
+
+void App::midiPanic() {
+    recall_.active = false;
+    if (!hal_.midi) return;
+    const uint8_t mask = uint8_t(cfg.midiOut & 3);
+    static const uint8_t kPanicCcs[3] = {120, 121, 123};
+    for (uint8_t ch = 0; ch < 16; ++ch) {
+        for (uint8_t cc : kPanicCcs) {
+            const uint8_t msg[3] = {uint8_t(0xB0u | ch), cc, 0};
+            routeMidi(*hal_.midi, mask, msg, 3);
+        }
+    }
 }
 
 }  // namespace ot
