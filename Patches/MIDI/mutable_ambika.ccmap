@@ -460,13 +460,14 @@ checksum=none
 [slot.41]
 group=MOD
 label=LFO1 Shape
-type=range
+type=enum
 mode=cc
 cc=46
 min=0
-max=127
+max=19
 encoding=7bit
 checksum=none
+options=Tri|Square|S&H|Ramp|Step|Wave1|Wave2|Wave3|Wave4|Wave5|Wave6|Wave7|Wave8|Wave9|Wave10|Wave11|Wave12|Wave13|Wave14|Wave15
 [slot.42]
 group=MOD
 label=LFO2 Sync
@@ -491,13 +492,14 @@ checksum=none
 [slot.44]
 group=MOD
 label=LFO2 Shape
-type=range
+type=enum
 mode=cc
 cc=54
 min=0
-max=127
+max=19
 encoding=7bit
 checksum=none
+options_from=41
 [slot.45]
 group=MOD
 label=LFO3 Sync
@@ -522,13 +524,14 @@ checksum=none
 [slot.47]
 group=MOD
 label=LFO3 Shape
-type=range
+type=enum
 mode=cc
 cc=62
 min=0
-max=127
+max=19
 encoding=7bit
 checksum=none
+options_from=41
 [slot.48]
 group=MOD
 label=LFO4 Rate
@@ -542,11 +545,11 @@ checksum=none
 [slot.49]
 group=MOD
 label=LFO4 Shape
-type=range
+type=enum
 mode=cc
 cc=48
 min=0
-max=127
+max=19
 encoding=7bit
 checksum=none
 
@@ -554,6 +557,7 @@ checksum=none
 
 
 ; --- FX ---
+options_from=41
 [slot.50]
 group=FX
 label=Fuzz
@@ -654,13 +658,14 @@ checksum=none
 [slot.59]
 group=VOICE
 label=Poly Mode
-type=range
+type=enum
 mode=cc
 cc=107
 min=0
-max=127
+max=3
 encoding=7bit
 checksum=none
+options=Mono|Poly|Unison|Cyclic
 [slot.60]
 group=VOICE
 label=Mstr Tune
@@ -695,3 +700,548 @@ options=A|B|C|D|E|F|G|H|I|J|K|L|M|N|O|P|Q|R|S|T|U|V|W|X|Y|Z
 skip_recall=1
 encoding=7bit
 checksum=none
+
+
+; --- MODULATION MATRIX (NRPN MSB=0, LSB=32..73) ---
+[slot.63]
+group=ModMtx
+label=M1 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=32
+min=0
+max=25
+options=Env1|Env2|Env3|LFO1|LFO2|LFO3|LFO4|Seq1|Seq2|ModWhl|PtchBd|AftTch|Veloc|Note|Gate|Audio|Op1|Op2|Op3|Op4|Rand|CcA|CcB|CcC|CcD|Const
+[slot.64]
+group=ModMtx
+label=M1 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=33
+min=0
+max=15
+options=Prm1|Prm2|Osc1|Osc2|Osc1+2|Mix|Noise|Sub|Cutoff|Reso|VCA|LFO1|LFO2|LFO3|Env1|Env2
+[slot.65]
+group=ModMtx
+label=M1 Amt
+type=range
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=34
+min=0
+max=127
+default=64
+[slot.66]
+group=ModMtx
+label=M2 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=35
+min=0
+max=25
+options_from=63
+[slot.67]
+group=ModMtx
+label=M2 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=36
+min=0
+max=15
+options_from=64
+[slot.68]
+group=ModMtx
+label=M2 Amt
+type=range
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=37
+min=0
+max=127
+default=64
+[slot.69]
+group=ModMtx
+label=M3 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=38
+min=0
+max=25
+options_from=63
+[slot.70]
+group=ModMtx
+label=M3 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=39
+min=0
+max=15
+options_from=64
+[slot.71]
+group=ModMtx
+label=M3 Amt
+type=range
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=40
+min=0
+max=127
+default=64
+[slot.72]
+group=ModMtx
+label=M4 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=41
+min=0
+max=25
+options_from=63
+[slot.73]
+group=ModMtx
+label=M4 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=42
+min=0
+max=15
+options_from=64
+[slot.74]
+group=ModMtx
+label=M4 Amt
+type=range
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=43
+min=0
+max=127
+default=64
+[slot.75]
+group=ModMtx
+label=M5 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=44
+min=0
+max=25
+options_from=63
+[slot.76]
+group=ModMtx
+label=M5 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=45
+min=0
+max=15
+options_from=64
+[slot.77]
+group=ModMtx
+label=M5 Amt
+type=range
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=46
+min=0
+max=127
+default=64
+[slot.78]
+group=ModMtx
+label=M6 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=47
+min=0
+max=25
+options_from=63
+[slot.79]
+group=ModMtx
+label=M6 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=48
+min=0
+max=15
+options_from=64
+[slot.80]
+group=ModMtx
+label=M6 Amt
+type=range
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=49
+min=0
+max=127
+default=64
+[slot.81]
+group=ModMtx
+label=M7 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=50
+min=0
+max=25
+options_from=63
+[slot.82]
+group=ModMtx
+label=M7 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=51
+min=0
+max=15
+options_from=64
+[slot.83]
+group=ModMtx
+label=M7 Amt
+type=range
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=52
+min=0
+max=127
+default=64
+[slot.84]
+group=ModMtx
+label=M8 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=53
+min=0
+max=25
+options_from=63
+[slot.85]
+group=ModMtx
+label=M8 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=54
+min=0
+max=15
+options_from=64
+[slot.86]
+group=ModMtx
+label=M8 Amt
+type=range
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=55
+min=0
+max=127
+default=64
+[slot.87]
+group=ModMtx
+label=M9 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=56
+min=0
+max=25
+options_from=63
+[slot.88]
+group=ModMtx
+label=M9 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=57
+min=0
+max=15
+options_from=64
+[slot.89]
+group=ModMtx
+label=M9 Amt
+type=range
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=58
+min=0
+max=127
+default=64
+[slot.90]
+group=ModMtx
+label=M10 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=59
+min=0
+max=25
+options_from=63
+[slot.91]
+group=ModMtx
+label=M10 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=60
+min=0
+max=15
+options_from=64
+[slot.92]
+group=ModMtx
+label=M10 Amt
+type=range
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=61
+min=0
+max=127
+default=64
+[slot.93]
+group=ModMtx
+label=M11 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=62
+min=0
+max=25
+options_from=63
+[slot.94]
+group=ModMtx
+label=M11 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=63
+min=0
+max=15
+options_from=64
+[slot.95]
+group=ModMtx
+label=M11 Amt
+type=range
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=64
+min=0
+max=127
+default=64
+[slot.96]
+group=ModMtx
+label=M12 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=65
+min=0
+max=25
+options_from=63
+[slot.97]
+group=ModMtx
+label=M12 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=66
+min=0
+max=15
+options_from=64
+[slot.98]
+group=ModMtx
+label=M12 Amt
+type=range
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=67
+min=0
+max=127
+default=64
+[slot.99]
+group=ModMtx
+label=M13 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=68
+min=0
+max=25
+options_from=63
+[slot.100]
+group=ModMtx
+label=M13 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=69
+min=0
+max=15
+options_from=64
+[slot.101]
+group=ModMtx
+label=M13 Amt
+type=range
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=70
+min=0
+max=127
+default=64
+[slot.102]
+group=ModMtx
+label=M14 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=71
+min=0
+max=25
+options_from=63
+[slot.103]
+group=ModMtx
+label=M14 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=72
+min=0
+max=15
+options_from=64
+[slot.104]
+group=ModMtx
+label=M14 Amt
+type=range
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=73
+min=0
+max=127
+default=64
+
+; --- MODIFIERS (NRPN MSB=0, LSB=74..85) ---
+[slot.105]
+group=ModOps
+label=Op1 In1
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=74
+min=0
+max=25
+options_from=63
+[slot.106]
+group=ModOps
+label=Op1 In2
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=75
+min=0
+max=25
+options_from=63
+[slot.107]
+group=ModOps
+label=Op1 Func
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=76
+min=0
+max=9
+options=Off|Add|Sub|Mul|Min|Max|Xor|GE|LE|Quant
+[slot.108]
+group=ModOps
+label=Op2 In1
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=77
+min=0
+max=25
+options_from=63
+[slot.109]
+group=ModOps
+label=Op2 In2
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=78
+min=0
+max=25
+options_from=63
+[slot.110]
+group=ModOps
+label=Op2 Func
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=79
+min=0
+max=9
+options_from=107
+[slot.111]
+group=ModOps
+label=Op3 In1
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=80
+min=0
+max=25
+options_from=63
+[slot.112]
+group=ModOps
+label=Op3 In2
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=81
+min=0
+max=25
+options_from=63
+[slot.113]
+group=ModOps
+label=Op3 Func
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=82
+min=0
+max=9
+options_from=107
+[slot.114]
+group=ModOps
+label=Op4 In1
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=83
+min=0
+max=25
+options_from=63
+[slot.115]
+group=ModOps
+label=Op4 In2
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=84
+min=0
+max=25
+options_from=63
+[slot.116]
+group=ModOps
+label=Op4 Func
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=85
+min=0
+max=9
+options_from=107

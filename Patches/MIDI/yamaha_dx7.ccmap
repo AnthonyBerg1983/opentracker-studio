@@ -152,12 +152,11 @@ default=127
 [slot.17]
 group=LFO
 label=LFO Wave
-options=Tri|SawDn|SawUp|Sqr|Sine|SH
 mode=sysex
 msg=F0 43 10 01 0E vv F7
 max=5
 default=0
-
+options=Tri|SawDn|SawUp|Square|Sine|S&H
 [slot.18]
 group=LFO
 label=LFOPM Sens
@@ -177,12 +176,11 @@ default=127
 [slot.20]
 group=Op1
 label=Op1 Mode
-options=Ratio|Fixed
 mode=sysex
 msg=F0 43 10 00 7A vv F7
 max=1
 default=0
-
+options=Ratio|Fixed
 [slot.21]
 group=Op1
 label=Op1 Coarse
@@ -351,12 +349,11 @@ default=0
 [slot.41]
 group=Op2
 label=Op2 Mode
-options=Ratio|Fixed
 mode=sysex
 msg=F0 43 10 00 65 vv F7
 max=1
 default=0
-
+options_from=20
 [slot.42]
 group=Op2
 label=Op2 Coarse
@@ -525,12 +522,11 @@ default=0
 [slot.62]
 group=Op3
 label=Op3 Mode
-options=Ratio|Fixed
 mode=sysex
 msg=F0 43 10 00 50 vv F7
 max=1
 default=0
-
+options_from=20
 [slot.63]
 group=Op3
 label=Op3 Coarse
@@ -699,12 +695,11 @@ default=0
 [slot.83]
 group=Op4
 label=Op4 Mode
-options=Ratio|Fixed
 mode=sysex
 msg=F0 43 10 00 3B vv F7
 max=1
 default=0
-
+options_from=20
 [slot.84]
 group=Op4
 label=Op4 Coarse
@@ -873,12 +868,11 @@ default=0
 [slot.104]
 group=Op5
 label=Op5 Mode
-options=Ratio|Fixed
 mode=sysex
 msg=F0 43 10 00 26 vv F7
 max=1
 default=0
-
+options_from=20
 [slot.105]
 group=Op5
 label=Op5 Coarse
@@ -1047,12 +1041,11 @@ default=0
 [slot.125]
 group=Op6
 label=Op6 Mode
-options=Ratio|Fixed
 mode=sysex
 msg=F0 43 10 00 11 vv F7
 max=1
 default=0
-
+options_from=20
 [slot.126]
 group=Op6
 label=Op6 Coarse

@@ -9,6 +9,7 @@
 #include "app/pattern_ops.h"
 #include "app/perf_presets.h"
 #include "app/project_browser.h"
+#include "core/sdram_bss.h"
 #include "model/synth_patch.h"
 #include "ui/loader_list.h"
 #include "ui/ui.h"
@@ -279,10 +280,13 @@ private:
 
 // ---------------------------------------------------------------------------
 // Instrument parameters (spec 05 §2.7 + appendix C)
+constexpr int kMaxTemplateList = 64;
+
 class InstrumentScreen final : public Screen {
 public:
     using Screen::Screen;
     const char* name() const override { return "Instrument"; }
+    int presetSel() const { return presetSel_; }
     void start(int opt) override;
     void draw(Gfx& g) override;
     void onButton(uint8_t id, uint8_t state) override;
@@ -340,12 +344,12 @@ private:
     void loadSelectedCol0Item();
 
     // Preset (.ccpre) slots of the active template stem.
-    // The active template always has the 16 fixed slots preset_01..preset_16.
-    uint16_t presetMask_ = 0;   // bit n: preset_(n+1).ccpre exists on the card
-    int presetSel_ = 0;         // highlighted slot, 0..15
+    // "INIT" is pinned at index 0; custom-named presets follow at 1..presetCount_-1.
+    int presetCount_ = 1;
+    int presetSel_ = 0;
+    bool initPresetExists_ = false;
     void scanPresets();
-    bool presetSaved() const { return (presetMask_ >> presetSel_) & 1; }
-
+    bool presetSaved() const;
     // Page 2 navigation, shared by the buttons and the jog wheel.
     bool page2Button(uint8_t id, uint8_t state);
     void page2FKey(int f);
@@ -354,6 +358,9 @@ private:
     void moveGroup(int d);
     void adjustHighlighted(int d, bool push);
     void savePreset();
+    void savePresetAs(const char* initial);
+    void savePresetAsDone(bool ok, const char* text);
+    void finishSavePreset(const char* name);
 
     // Advance m.cc[column - 2] across valid template slots by `delta` (used
     // by both onButton() Up/Down and onEncoder() d != 0 on Page 1).

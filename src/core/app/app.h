@@ -681,6 +681,11 @@ public:
     // Zero overhead when recall_.active is false.
     void tickCcRecall();
 
+    // MIDI Panic: stop any active .ccpre recall and transmit CC 120 (All
+    // Sound Off), CC 121 (Reset All Controllers), CC 123 (All Notes Off)
+    // on all 16 channels via the configured MIDI out port(s).
+    void midiPanic();
+
     // (Re)start paced CC preset recall for channel `ch`. `initialDelay` sets
     // the debounce before slot 0 transmits so rapid preset scrolling always
     // resets nextSlot, waitTicks, and active consistently.

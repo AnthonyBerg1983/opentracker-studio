@@ -135,14 +135,8 @@ SlotList labelledSlots() {
 }
 
 // The 16 fixed preset slots of a template (Patches/MIDI/<stem>/<name>.ccpre);
-// bit n of presetMask_ is slot n.
-constexpr int kPresetSlots = 16;
-constexpr int kMaxTemplateList = 64;
 OT_SDRAM_BSS char templateNames_[kMaxTemplateList][kCcStemCap];
-constexpr const char* kPresetNames[kPresetSlots] = {
-    "INIT", "preset_02", "preset_03", "preset_04", "preset_05", "preset_06", "preset_07", "preset_08",
-    "preset_09", "preset_10", "preset_11", "preset_12", "preset_13", "preset_14", "preset_15", "preset_16",
-};
+OT_SDRAM_BSS char presetNames_[kMaxTemplateList][kCcStemCap];
 
 // Forward declaration: page2RowAt is defined below but called by page2RowCount.
 int page2RowAt(uint8_t group, int r, int* outCount = nullptr);
@@ -528,15 +522,21 @@ void InstrumentScreen::refreshBar() {
                 b.set(i, kMidi[i], v);
             }
         } else {
-            // Page 2: F1 Presets/Templates, F2 Load, F3 Save, F5 Prog -,
-            // F6 Prog +, F8 Back; F4 / F7 unused.
+            // Page 2: F1 Presets/Templates, F2 Load, F3 Save, F4 Save As,
+            // F5 Prog -, F6 Prog +, F7 Panic, F8 Back.
             const bool has = a.hasCcTemplate();
             const bool canLoad = col0Presets_ ? (has && presetSaved()) : templateCount_ > 0;
+            // INIT (slot 0) is read-only: F3 Save disabled when INIT is
+            // highlighted. F4 Save As is always available when a template
+            // is loaded.
+            const bool canSave = has && col0Presets_ && presetSel_ > 0;
             b.set(0, col0Presets_ ? "Templates" : "Presets", "", has);
             b.set(1, "Load", "", canLoad);
-            b.set(2, "Save", "", has);
+            b.set(2, "Save", "", canSave);
+            b.set(3, "Save As", "", has);
             b.set(4, "Prog -", "", has);
             b.set(5, "Prog +", "", has);
+            b.set(6, "Panic");   // always enabled: silence stuck notes at any time
             b.set(7, "Back");
         }
         return;
@@ -577,7 +577,7 @@ void InstrumentScreen::refreshBar() {
 // preset; F2 (Load) or the jog-wheel push does.
 void InstrumentScreen::moveCol0(int d) {
     if (col0Presets_ && app_.hasCcTemplate()) {
-        presetSel_ = clampi(presetSel_ + d, 0, kPresetSlots - 1);
+        presetSel_ = clampi(presetSel_ + d, 0, presetCount_ - 1);
     } else if (templateCount_ > 0) {
         templateSel_ = ((templateSel_ + d) % templateCount_ + templateCount_) % templateCount_;
     }
@@ -635,13 +635,59 @@ void InstrumentScreen::adjustHighlighted(int d, bool push) {
     app_.sendCcSlot(uint8_t(row), val);
 }
 
-// Save: writes the highlighted preset slot (the slot last highlighted in the
-// Presets list when the Templates list is shown).
+// Save: overwrites the highlighted custom preset (presetSel_ > 0). INIT
+// (slot 0) is read-only and cannot be saved.
 void InstrumentScreen::savePreset() {
-    if (!app_.saveCcPreset(kPresetNames[presetSel_])) return;
+    if (!col0Presets_ || presetSel_ <= 0 || presetSel_ >= presetCount_) return;
+    finishSavePreset(presetNames_[presetSel_]);
+}
+
+// Save As: prompt for a custom preset name via the keyboard.
+void InstrumentScreen::savePresetAs(const char* initial) {
+    if (!app_.hasCcTemplate()) return;
+    char init[kCcStemCap] = {};
+    if (initial && initial[0]) copyStr(init, sizeof(init), initial);
+    else if (presetSel_ > 0 && presetSel_ < presetCount_)
+        copyStr(init, sizeof(init), presetNames_[presetSel_]);
+    ui_.kb.open("Save Preset As", init, kCcStemCap - 1, "Save",
+                [](void* c, bool ok, const char* text) {
+                    auto* s = static_cast<InstrumentScreen*>(c);
+                    s->savePresetAsDone(ok, text ? text : "");
+                },
+                this);
+}
+
+void InstrumentScreen::savePresetAsDone(bool ok, const char* text) {
+    if (!ok) return;
+    // Trim trailing spaces.
+    char name[kCcStemCap] = {};
+    copyStr(name, sizeof(name), text);
+    for (size_t n = std::strlen(name); n > 0 && name[n - 1] == ' '; --n) name[n - 1] = '\0';
+    if (!name[0]) {
+        ui_.notify("Preset name is empty");
+        return;
+    }
+    // INIT is read-only: refuse to save under that name (any case).
+    if (eqAsciiCI(name, "INIT")) {
+        ui_.notify("INIT is read-only");
+        return;
+    }
+    finishSavePreset(name);
+}
+
+// Shared post-save sequence: scan presets, select the saved name, switch to
+// the Templates list, and notify.
+void InstrumentScreen::finishSavePreset(const char* name) {
+    App& a = app_;
+    if (!a.saveCcPreset(name)) return;
     scanPresets();
+    // Select the newly saved preset.
+    for (int i = 1; i < presetCount_; ++i)
+        if (eqAsciiCI(presetNames_[i], name)) { presetSel_ = i; break; }
     col0Presets_ = true;
     midiPane_ = MidiPane::Templates;
+    ui_.notify("Preset saved");
+    ui_.dirty();
 }
 
 void InstrumentScreen::page2FKey(int f) {
@@ -659,15 +705,22 @@ void InstrumentScreen::page2FKey(int f) {
         case 2:                                  // F3: Save
             if (has) savePreset();
             break;
+        case 3:                                  // F4: Save As
+            if (has) savePresetAs(nullptr);
+            break;
         case 4:                                  // F5 / F6: Prog -/+ (wraps 0..127)
         case 5:
             if (has) a.stepProgram(f == 4 ? -1 : 1);
+            break;
+        case 6:                                  // F7: Panic
+            a.midiPanic();
+            ui_.notify("MIDI Panic sent");
             break;
         case 7:                                  // F8: Back to Page 1
             midiTemplatePage_ = false;
             midiPane_ = MidiPane::Templates;
             break;
-        default: break;                          // F4 / F7: unused
+        default: break;                          // F4 unused
     }
 }
 
@@ -1024,7 +1077,7 @@ void InstrumentScreen::loadSelectedCol0Item() {
     App& a = app_;
     midiPane_ = MidiPane::Templates;
     if (col0Presets_ && a.hasCcTemplate()) {
-        if (presetSaved()) a.loadCcPreset(kPresetNames[presetSel_]);
+        if (presetSaved()) a.loadCcPreset(presetNames_[presetSel_]);
         return;   // stay on the preset row until Right enters the group tiles
     }
 
@@ -1060,10 +1113,62 @@ void InstrumentScreen::scanTemplates() {
     }
 }
 
+int cmpAsciiCI(const char* a, const char* b) {
+    while (*a && *b) {
+        char ca = *a++, cb = *b++;
+        if (ca >= 'A' && ca <= 'Z') ca = char(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = char(cb - 'A' + 'a');
+        if (ca != cb) return int(uint8_t(ca)) - int(uint8_t(cb));
+    }
+    return int(uint8_t(*a)) - int(uint8_t(*b));
+}
+
 void InstrumentScreen::scanPresets() {
-    presetMask_ = 0;
-    for (int i = 0; i < kPresetSlots; ++i)
-        if (app_.ccPresetExists(kPresetNames[i])) presetMask_ = uint16_t(presetMask_ | (1u << i));
+    // INIT is always pinned at index 0.
+    copyStr(presetNames_[0], sizeof(presetNames_[0]), "INIT");
+    initPresetExists_ = app_.ccPresetExists("INIT");
+    presetCount_ = 1;
+
+    const int ch = app_.activeMidiChannel();
+    const char* stem = ch >= 0 ? app_.ccTemplateNameForChannel(uint8_t(ch)) : "";
+    if (!stem[0]) return;
+
+    char dir[96];
+    std::snprintf(dir, sizeof(dir), "Patches/MIDI/%s", stem);
+
+    // Reuse scanStemList() to list all .ccpre stems into presetNames_[1..],
+    // then drop any "INIT" duplicate (it stays pinned at index 0) and sort.
+    presetCount_ = scanStemList(dir, ".ccpre", presetNames_[0], sizeof(presetNames_[0]), 1, kMaxTemplateList);
+
+    // Remove any "INIT" entry from indices 1..presetCount_-1.
+    int dst = 1;
+    for (int i = 1; i < presetCount_; ++i) {
+        if (eqAsciiCI(presetNames_[i], "INIT")) continue;
+        if (dst != i) copyStr(presetNames_[dst], sizeof(presetNames_[dst]), presetNames_[i]);
+        ++dst;
+    }
+    presetCount_ = dst;
+
+    // Sort presetNames_[1..presetCount_-1] case-insensitively (insertion sort).
+    for (int i = 1; i < presetCount_; ++i) {
+        char key[kCcStemCap];
+        copyStr(key, sizeof(key), presetNames_[i]);
+        int j = i - 1;
+        while (j >= 1 && cmpAsciiCI(presetNames_[j], key) > 0) {
+            copyStr(presetNames_[j + 1], sizeof(presetNames_[j + 1]), presetNames_[j]);
+            --j;
+        }
+        copyStr(presetNames_[j + 1], sizeof(presetNames_[j + 1]), key);
+    }
+    // Clamp presetSel_ into range.
+    if (presetSel_ >= presetCount_) presetSel_ = presetCount_ > 0 ? presetCount_ - 1 : 0;
+}
+
+bool InstrumentScreen::presetSaved() const {
+    if (presetSel_ == 0) return initPresetExists_;
+    // Every entry at 1..presetCount_-1 was just scanned from an existing
+    // .ccpre file on disk, so no redundant SD stat is needed per UI frame.
+    return presetSel_ > 0 && presetSel_ < presetCount_;
 }
 
 // Directory scan for scanTemplates(): lists files in
@@ -1123,8 +1228,8 @@ void InstrumentScreen::drawMidiTemplatePage(Gfx& g) {
         int count = 0;
         int sel = 0;
         if (col0Presets_ && a.hasCcTemplate()) {
-            for (int i = 0; i < kPresetSlots; ++i) items[i] = kPresetNames[i];
-            count = kPresetSlots;
+            for (int i = 0; i < presetCount_; ++i) items[i] = presetNames_[i];
+            count = presetCount_;
             sel = presetSel_;
         } else {
             for (int i = 0; i < templateCount_; ++i) items[i] = templateNames_[i];

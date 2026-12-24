@@ -21,7 +21,6 @@ max=127
 default=64
 encoding=7bit
 checksum=none
-
 [slot.1]
 group=Osc1
 label=Osc1 Fine
@@ -33,7 +32,6 @@ max=127
 default=64
 encoding=7bit
 checksum=none
-
 [slot.2]
 group=Osc1
 label=Osc1 Cntr
@@ -45,7 +43,6 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.3]
 group=Osc1
 label=Osc1 Core
@@ -57,7 +54,6 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.4]
 group=Osc1
 label=Osc1 Level
@@ -82,7 +78,6 @@ max=127
 default=64
 encoding=7bit
 checksum=none
-
 [slot.6]
 group=Osc2
 label=Osc2 Fine
@@ -94,7 +89,6 @@ max=127
 default=64
 encoding=7bit
 checksum=none
-
 [slot.7]
 group=Osc2
 label=Osc2 Cntr
@@ -106,7 +100,6 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.8]
 group=Osc2
 label=Osc2 Core
@@ -118,7 +111,6 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.9]
 group=Osc2
 label=Osc2 Level
@@ -143,7 +135,6 @@ max=127
 default=100
 encoding=7bit
 checksum=none
-
 [slot.11]
 group=Mix
 label=Osc X Mod
@@ -155,20 +146,20 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.12]
 group=Mix
 label=OscModMode
-type=range
+type=enum
 mode=cc
 cc=21
 min=0
-max=127
+max=7
 default=0
 encoding=7bit
 checksum=none
 
 ; --- Filter ---
+options=Off|Phase|Window|Sync|Ring|FM|HardSnc|MinMod
 [slot.13]
 group=Filter
 label=Cutoff
@@ -180,7 +171,6 @@ max=127
 default=127
 encoding=7bit
 checksum=none
-
 [slot.14]
 group=Filter
 label=Resonance
@@ -192,19 +182,15 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.15]
 group=Filter
 label=Filt Type
-type=range
+type=enum
 mode=cc
 cc=42
 min=0
-max=127
-default=0
-encoding=7bit
-checksum=none
-
+max=33
+options=LP24|LP18|LP12|LP6|BP12|BP6|HP24|HP18|HP12|HP6|Nch12|Nch6|Phs4|Phs8|Comb+|Comb-|Vwl1|Vwl2|Vwl3|Vwl4|LP+LP|LP+BP|LP+HP|BP+HP|Nch+LP|DrvLP24|DrvLP12|DrvBP|DrvHP|DrvNch|DualLP|DualBP|DualHP|Formnt
 [slot.16]
 group=Filter
 label=Filt Warp
@@ -229,7 +215,6 @@ max=127
 default=64
 encoding=7bit
 checksum=none
-
 [slot.18]
 group=FEG
 label=FEG Sus
@@ -241,7 +226,6 @@ max=127
 default=127
 encoding=7bit
 checksum=none
-
 [slot.19]
 group=FEG
 label=FEG Rel
@@ -253,7 +237,6 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.20]
 group=FEG
 label=FEG Amount
@@ -265,20 +248,20 @@ max=127
 default=64
 encoding=7bit
 checksum=none
-
 [slot.21]
 group=FEG
 label=FEG Type
-type=range
+type=enum
 mode=cc
 cc=81
 min=0
-max=127
+max=7
 default=0
 encoding=7bit
 checksum=none
 
 ; --- AEG (Amp Envelope) ---
+options=Expo|Lin|Snappy|Soft|ExpLong|LinLong|FastRel|Perc
 [slot.22]
 group=AEG
 label=AEG Attack
@@ -290,7 +273,6 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.23]
 group=AEG
 label=AEG Decay
@@ -302,7 +284,6 @@ max=127
 default=64
 encoding=7bit
 checksum=none
-
 [slot.24]
 group=AEG
 label=AEG Sus
@@ -314,7 +295,6 @@ max=127
 default=127
 encoding=7bit
 checksum=none
-
 [slot.25]
 group=AEG
 label=AEG Rel
@@ -326,7 +306,6 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.26]
 group=AEG
 label=AEG Depth
@@ -338,20 +317,20 @@ max=127
 default=127
 encoding=7bit
 checksum=none
-
 [slot.27]
 group=AEG
 label=AEG Type
-type=range
+type=enum
 mode=cc
 cc=80
 min=0
-max=127
+max=7
 default=0
 encoding=7bit
 checksum=none
 
 ; --- MEG (Mod Envelope) ---
+options_from=21
 [slot.28]
 group=MEG
 label=MEG Attack
@@ -363,7 +342,6 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.29]
 group=MEG
 label=MEG Decay
@@ -375,7 +353,6 @@ max=127
 default=64
 encoding=7bit
 checksum=none
-
 [slot.30]
 group=MEG
 label=MEG Sus
@@ -387,7 +364,6 @@ max=127
 default=127
 encoding=7bit
 checksum=none
-
 [slot.31]
 group=MEG
 label=MEG Rel
@@ -399,7 +375,6 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.32]
 group=MEG
 label=MEG Depth
@@ -411,20 +386,20 @@ max=127
 default=64
 encoding=7bit
 checksum=none
-
 [slot.33]
 group=MEG
 label=MEG Type
-type=range
+type=enum
 mode=cc
 cc=82
 min=0
-max=127
+max=7
 default=0
 encoding=7bit
 checksum=none
 
 ; --- LFO1 ---
+options_from=21
 [slot.34]
 group=LFO1
 label=LFO1 Rate
@@ -436,7 +411,6 @@ max=127
 default=32
 encoding=7bit
 checksum=none
-
 [slot.35]
 group=LFO1
 label=LFO1 Depth
@@ -448,19 +422,18 @@ max=127
 default=64
 encoding=7bit
 checksum=none
-
 [slot.36]
 group=LFO1
 label=LFO1 Shape
-type=range
+type=enum
 mode=cc
 cc=39
 min=0
-max=127
+max=4
 default=0
 encoding=7bit
 checksum=none
-
+options=Sine|Tri|Saw|Square|S&H
 [slot.37]
 group=LFO1
 label=LFO1 Xform
@@ -472,7 +445,6 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.38]
 group=LFO1
 label=LFO Sync
@@ -497,7 +469,6 @@ max=127
 default=32
 encoding=7bit
 checksum=none
-
 [slot.40]
 group=LFO2
 label=LFO2 Depth
@@ -509,19 +480,18 @@ max=127
 default=64
 encoding=7bit
 checksum=none
-
 [slot.41]
 group=LFO2
 label=LFO2 Shape
-type=range
+type=enum
 mode=cc
 cc=50
 min=0
-max=127
+max=4
 default=0
 encoding=7bit
 checksum=none
-
+options_from=36
 [slot.42]
 group=LFO2
 label=LFO2 Xform
@@ -533,7 +503,6 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.43]
 group=LFO2
 label=LFO Modes
@@ -558,7 +527,6 @@ max=127
 default=32
 encoding=7bit
 checksum=none
-
 [slot.45]
 group=LFO3
 label=LFO3 Depth
@@ -570,19 +538,18 @@ max=127
 default=64
 encoding=7bit
 checksum=none
-
 [slot.46]
 group=LFO3
 label=LFO3 Shape
-type=range
+type=enum
 mode=cc
 cc=22
 min=0
-max=127
+max=4
 default=0
 encoding=7bit
 checksum=none
-
+options_from=36
 [slot.47]
 group=LFO3
 label=LFO3 Xform
@@ -607,7 +574,6 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.49]
 group=FX
 label=Delay Sync
@@ -619,7 +585,6 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.50]
 group=FX
 label=Global FX
@@ -644,19 +609,18 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.52]
 group=Voice
 label=Voice Mode
-type=range
+type=enum
 mode=cc
 cc=9
 min=0
-max=127
+max=4
 default=0
 encoding=7bit
 checksum=none
-
+options=Mono|Poly|Unison2|Unison4|Unison6
 [slot.53]
 group=Voice
 label=Octave
@@ -668,7 +632,6 @@ max=127
 default=64
 encoding=7bit
 checksum=none
-
 [slot.54]
 group=Voice
 label=Transpose
@@ -680,7 +643,6 @@ max=127
 default=64
 encoding=7bit
 checksum=none
-
 [slot.55]
 group=Voice
 label=Chord Mode
@@ -692,7 +654,6 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.56]
 group=Voice
 label=Patch Gain
@@ -718,7 +679,6 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.58]
 group=Play
 label=Expr Pedal
@@ -730,7 +690,6 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.59]
 group=Play
 label=Sustain
@@ -743,7 +702,6 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.60]
 group=Play
 label=Audio In
@@ -755,7 +713,6 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.61]
 group=Play
 label=Joy X+
@@ -767,7 +724,6 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.62]
 group=Play
 label=Joy X-
@@ -779,7 +735,6 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.63]
 group=Play
 label=Joy Y-
@@ -791,7 +746,6 @@ max=127
 default=0
 encoding=7bit
 checksum=none
-
 [slot.64]
 group=FEG
 label=All EG Atk
@@ -838,6 +792,24 @@ encoding=7bit
 checksum=none
 [slot.68]
 group=ModMatrix
+label=Mod1 Src
+type=enum
+mode=cc
+cc=100
+min=0
+max=16
+options=None|LFO1|LFO2|LFO3|FEG|AEG|MEG|Note|Velo|After|ModWhl|Expr|X+|X-|Y+|Y-|Seq
+[slot.69]
+group=ModMatrix
+label=Mod1 Dest
+type=enum
+mode=cc
+cc=108
+min=0
+max=35
+options=None|O1Ptch|O2Ptch|O12Pch|O1Shp|O1PrmB|O2Shp|O2PrmB|O12Mix|FltCut|FltRes|FltMrp|FEGAmt|FAtk|FDec|FSus|FRel|AAtk|ADec|ASus|ARel|MAtk|MDec|MSus|MRel|L1Rate|L1Dep|L2Rate|L2Dep|L3Rate|L3Dep|FX1Amt|FX2Amt|FX3Amt|Pan|AmpLvl
+[slot.70]
+group=ModMatrix
 label=Mod1 Depth
 type=range
 mode=cc
@@ -847,7 +819,25 @@ max=127
 default=64
 encoding=7bit
 checksum=none
-[slot.69]
+[slot.71]
+group=ModMatrix
+label=Mod2 Src
+type=enum
+mode=cc
+cc=101
+min=0
+max=16
+options_from=68
+[slot.72]
+group=ModMatrix
+label=Mod2 Dest
+type=enum
+mode=cc
+cc=109
+min=0
+max=35
+options_from=69
+[slot.73]
 group=ModMatrix
 label=Mod2 Depth
 type=range
@@ -858,7 +848,25 @@ max=127
 default=64
 encoding=7bit
 checksum=none
-[slot.70]
+[slot.74]
+group=ModMatrix
+label=Mod3 Src
+type=enum
+mode=cc
+cc=102
+min=0
+max=16
+options_from=68
+[slot.75]
+group=ModMatrix
+label=Mod3 Dest
+type=enum
+mode=cc
+cc=110
+min=0
+max=35
+options_from=69
+[slot.76]
 group=ModMatrix
 label=Mod3 Depth
 type=range
@@ -869,7 +877,25 @@ max=127
 default=64
 encoding=7bit
 checksum=none
-[slot.71]
+[slot.77]
+group=ModMatrix
+label=Mod4 Src
+type=enum
+mode=cc
+cc=103
+min=0
+max=16
+options_from=68
+[slot.78]
+group=ModMatrix
+label=Mod4 Dest
+type=enum
+mode=cc
+cc=111
+min=0
+max=35
+options_from=69
+[slot.79]
 group=ModMatrix
 label=Mod4 Depth
 type=range
@@ -880,7 +906,25 @@ max=127
 default=64
 encoding=7bit
 checksum=none
-[slot.72]
+[slot.80]
+group=ModMatrix
+label=Mod5 Src
+type=enum
+mode=cc
+cc=104
+min=0
+max=16
+options_from=68
+[slot.81]
+group=ModMatrix
+label=Mod5 Dest
+type=enum
+mode=cc
+cc=112
+min=0
+max=35
+options_from=69
+[slot.82]
 group=ModMatrix
 label=Mod5 Depth
 type=range
@@ -891,7 +935,25 @@ max=127
 default=64
 encoding=7bit
 checksum=none
-[slot.73]
+[slot.83]
+group=ModMatrix
+label=Mod6 Src
+type=enum
+mode=cc
+cc=105
+min=0
+max=16
+options_from=68
+[slot.84]
+group=ModMatrix
+label=Mod6 Dest
+type=enum
+mode=cc
+cc=113
+min=0
+max=35
+options_from=69
+[slot.85]
 group=ModMatrix
 label=Mod6 Depth
 type=range
@@ -902,7 +964,25 @@ max=127
 default=64
 encoding=7bit
 checksum=none
-[slot.74]
+[slot.86]
+group=ModMatrix
+label=Mod7 Src
+type=enum
+mode=cc
+cc=106
+min=0
+max=16
+options_from=68
+[slot.87]
+group=ModMatrix
+label=Mod7 Dest
+type=enum
+mode=cc
+cc=114
+min=0
+max=35
+options_from=69
+[slot.88]
 group=ModMatrix
 label=Mod7 Depth
 type=range
@@ -913,7 +993,25 @@ max=127
 default=64
 encoding=7bit
 checksum=none
-[slot.75]
+[slot.89]
+group=ModMatrix
+label=Mod8 Src
+type=enum
+mode=cc
+cc=107
+min=0
+max=16
+options_from=68
+[slot.90]
+group=ModMatrix
+label=Mod8 Dest
+type=enum
+mode=cc
+cc=115
+min=0
+max=35
+options_from=69
+[slot.91]
 group=ModMatrix
 label=Mod8 Depth
 type=range
@@ -922,182 +1020,6 @@ cc=95
 min=0
 max=127
 default=64
-encoding=7bit
-checksum=none
-[slot.76]
-group=ModMatrix
-label=Mod1 Src
-type=range
-mode=cc
-cc=100
-min=0
-max=127
-default=0
-encoding=7bit
-checksum=none
-[slot.77]
-group=ModMatrix
-label=Mod1 Dest
-type=range
-mode=cc
-cc=108
-min=0
-max=127
-default=0
-encoding=7bit
-checksum=none
-[slot.78]
-group=ModMatrix
-label=Mod2 Src
-type=range
-mode=cc
-cc=101
-min=0
-max=127
-default=0
-encoding=7bit
-checksum=none
-[slot.79]
-group=ModMatrix
-label=Mod2 Dest
-type=range
-mode=cc
-cc=109
-min=0
-max=127
-default=0
-encoding=7bit
-checksum=none
-[slot.80]
-group=ModMatrix
-label=Mod3 Src
-type=range
-mode=cc
-cc=102
-min=0
-max=127
-default=0
-encoding=7bit
-checksum=none
-[slot.81]
-group=ModMatrix
-label=Mod3 Dest
-type=range
-mode=cc
-cc=110
-min=0
-max=127
-default=0
-encoding=7bit
-checksum=none
-[slot.82]
-group=ModMatrix
-label=Mod4 Src
-type=range
-mode=cc
-cc=103
-min=0
-max=127
-default=0
-encoding=7bit
-checksum=none
-[slot.83]
-group=ModMatrix
-label=Mod4 Dest
-type=range
-mode=cc
-cc=111
-min=0
-max=127
-default=0
-encoding=7bit
-checksum=none
-[slot.84]
-group=ModMatrix
-label=Mod5 Src
-type=range
-mode=cc
-cc=104
-min=0
-max=127
-default=0
-encoding=7bit
-checksum=none
-[slot.85]
-group=ModMatrix
-label=Mod5 Dest
-type=range
-mode=cc
-cc=112
-min=0
-max=127
-default=0
-encoding=7bit
-checksum=none
-[slot.86]
-group=ModMatrix
-label=Mod6 Src
-type=range
-mode=cc
-cc=105
-min=0
-max=127
-default=0
-encoding=7bit
-checksum=none
-[slot.87]
-group=ModMatrix
-label=Mod6 Dest
-type=range
-mode=cc
-cc=113
-min=0
-max=127
-default=0
-encoding=7bit
-checksum=none
-[slot.88]
-group=ModMatrix
-label=Mod7 Src
-type=range
-mode=cc
-cc=106
-min=0
-max=127
-default=0
-encoding=7bit
-checksum=none
-[slot.89]
-group=ModMatrix
-label=Mod7 Dest
-type=range
-mode=cc
-cc=114
-min=0
-max=127
-default=0
-encoding=7bit
-checksum=none
-[slot.90]
-group=ModMatrix
-label=Mod8 Src
-type=range
-mode=cc
-cc=107
-min=0
-max=127
-default=0
-encoding=7bit
-checksum=none
-[slot.91]
-group=ModMatrix
-label=Mod8 Dest
-type=range
-mode=cc
-cc=115
-min=0
-max=127
-default=0
 encoding=7bit
 checksum=none
 [slot.92]
@@ -1136,14 +1058,15 @@ checksum=none
 [slot.95]
 group=Arp/Seq
 label=Arp Dir
-type=range
+type=enum
 mode=cc
 cc=60
 min=0
-max=127
+max=5
 default=0
 encoding=7bit
 checksum=none
+options=Up|Down|UpDown|UpDnInc|Random|AsPlay
 [slot.96]
 group=Arp/Seq
 label=Arp Div
