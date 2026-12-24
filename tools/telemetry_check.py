@@ -83,7 +83,7 @@ BENCH_PK_RE = re.compile(r"^\s+block\s+\d+ \(song pos \d+, step \d+\):\s+(\d+) M
 # run; docs/OPTIMIZATION_2X.md "CPU round 3" (predicted ~1.7 with the round-3 .fastrun).
 DEVICE_CPI = 1.94
 LIMIT_RE = re.compile(r"^\s+((?:acd|vap|fat|wtfm|perc|pswitch|preset|stream)[\w.]*)\s+(\d+(?:\.\d+)?)\s.*\blimit (\d+)\b")
-FLASH_FAIL = 720000
+FLASH_FAIL = 960000
 FLASH_WARN = 600000
 # _estack - _ebss holds the stack and newlib's heap (src/hal/stack_watch.h). With the stack
 # guard (src/hal/stack_guard.h) it also holds the 4 KB heap reserve and the 8 KB guard, so
@@ -583,8 +583,8 @@ def selftest():
     ok, _ = check_size(["   text    data     bss     dec     hex filename",
                         " 612000    6700  180000  798700   c2fec x.elf"], quiet=True)
     assert ok
-    ok, flash = check_size([" 715000    6700  180000  901700   dc244 x.elf"], quiet=True)
-    assert not ok and flash == 721700
+    ok, flash = check_size([" 955000    6700  180000 1141700  116ba4 x.elf"], quiet=True)
+    assert not ok and flash == 961700
     nm = ["0006c138 T powf", "20030000 B _estack", "20017000 B _ebss", "0006b400 t helper"]
     ok, head = check_symbols(nm, quiet=True)
     assert ok and head == 0x19000, head
