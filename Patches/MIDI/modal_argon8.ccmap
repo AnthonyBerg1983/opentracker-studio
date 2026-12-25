@@ -350,7 +350,6 @@ max=127
 default=127
 encoding=7bit
 checksum=none
-signed=1
 [slot.29]
 group=AEG
 label=AEG Type
@@ -844,6 +843,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.71]
 group=ModMatrix
 label=Mod2 Src
@@ -873,6 +873,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.74]
 group=ModMatrix
 label=Mod3 Src
@@ -902,6 +903,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.77]
 group=ModMatrix
 label=Mod4 Src
@@ -931,6 +933,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.80]
 group=ModMatrix
 label=Mod5 Src
@@ -960,6 +963,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.83]
 group=ModMatrix
 label=Mod6 Src
@@ -989,6 +993,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.86]
 group=ModMatrix
 label=Mod7 Src
@@ -1018,6 +1023,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.89]
 group=ModMatrix
 label=Mod8 Src
@@ -1047,6 +1053,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.92]
 group=Arp/Seq
 label=Arp Gate

@@ -318,7 +318,6 @@ max=127
 default=127
 encoding=7bit
 checksum=none
-signed=1
 [slot.27]
 group=AEG
 label=AEG Type
@@ -543,6 +542,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.46]
 group=LFO3
 label=LFO3 Shape
@@ -974,6 +974,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.86]
 group=ModMatrix
 label=Mod7 Src
