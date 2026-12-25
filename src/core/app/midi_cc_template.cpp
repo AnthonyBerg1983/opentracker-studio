@@ -103,8 +103,9 @@ int nameIndex(const char* list, const char* name) {
 }
 
 // The first enumerator (Cc / k7Bit / kNone) is the fallback and has no name.
-constexpr char kModes[] = "sysex\0nrpn\0";
-constexpr char kChecksums[] = "roland\0";
+constexpr char kModes[] = "sysex\0nrpn\0rpn\0";
+constexpr char kChecksums[] = "roland\0yamaha\0waldorf\0xor\0";
+constexpr char kEncodings[] = "7bit\0" "14bit\0" "nib_lo_hi\0" "nib_hi_lo\0";
 constexpr char kControlTypes[] = "range\0toggle\0enum\0";
 
 // Parse a two-char hex token like "F0", "3a". Returns false if not hex.
@@ -133,7 +134,7 @@ void parseMsgTokens(const char* val, CcSlot* slot) {
     size_t msgLen = 0;
     bool overflow = false;
 
-    slot->chIndex = slot->idIndex = slot->vvIndex = slot->csIndex = kNone;
+    slot->chIndex = slot->idIndex = slot->vvIndex = slot->vvIndex2 = slot->csIndex = kNone;
 
     const char* p = val;
     while (*p) {
@@ -155,8 +156,9 @@ void parseMsgTokens(const char* val, CcSlot* slot) {
             case 1: slot->idIndex = uint8_t(msgLen); break;
             case 2: slot->csIndex = uint8_t(msgLen); break;
             case 3:
-                if (slot->vvIndex != kNone) continue;   // a second value byte is dropped
-                slot->vvIndex = uint8_t(msgLen);
+                if (slot->vvIndex == kNone) slot->vvIndex = uint8_t(msgLen);
+                else if (slot->vvIndex2 == kNone) slot->vvIndex2 = uint8_t(msgLen);
+                else continue;   // a third value byte is dropped
                 break;
             default:
                 if (!parseHexByte(tok, &b)) continue;   // unknown token: dropped (keeps the parser robust)
@@ -201,13 +203,6 @@ uint8_t internGroupName(CcTemplate& tmpl, const char* raw) {
 }
 
 // Roland checksum over msg[start..end], skipping the checksum byte itself.
-uint8_t rolandChecksum(const uint8_t* msg, int start, int end, int skip) {
-    uint32_t sum = 0;
-    for (int i = start; i <= end; ++i)
-        if (i != skip) sum += msg[i];
-    return uint8_t((128u - (sum & 0x7Fu)) & 0x7Fu);
-}
-
 enum SynthKey : uint8_t {
     kSynthName, kSynthChannelBase, kSynthDeviceId,
 };
@@ -215,12 +210,12 @@ constexpr char kSynthKeys[] = "name\0channel_base\0device_id\0";
 // Keys with a special parser first, then the keys that are plain clamped
 // integers (kSlotInts, same order).
 constexpr char kSlotKeys[] =
-    "label\0group\0type\0options\0options_more\0mode\0checksum\0msg\0skip_recall\0options_from\0"
-    "cc\0min\0max\0cs_start\0cs_end\0default\0nrpn_msb\0nrpn_lsb\0nrpn_14bit\0";
+    "label\0group\0type\0options\0options_more\0mode\0checksum\0encoding\0msg\0skip_recall\0signed\0options_from\0"
+    "cc\0min\0max\0cs_start\0cs_end\0default\0nrpn_msb\0nrpn_lsb\0nrpn_14bit\0channel\0";
 
 enum SlotKey : uint8_t {
-    kSlotLabel, kSlotGroup, kSlotType, kSlotOptions, kSlotOptionsMore, kSlotMode, kSlotChecksum, kSlotMsg,
-    kSlotSkipRecall, kSlotOptionsFrom, kSlotFirstInt,
+    kSlotLabel, kSlotGroup, kSlotType, kSlotOptions, kSlotOptionsMore, kSlotMode, kSlotChecksum, kSlotEncoding,
+    kSlotMsg, kSlotSkipRecall, kSlotSigned, kSlotOptionsFrom, kSlotFirstInt,
 };
 
 struct IntField {
@@ -238,6 +233,7 @@ constexpr IntField kSlotInts[] = {
     {uint8_t(offsetof(CcSlot, nrpnMsb)), 0, 127},
     {uint8_t(offsetof(CcSlot, nrpnLsb)), 0, 127},
     {uint8_t(offsetof(CcSlot, nrpn14Bit)), 0, 1},
+    {uint8_t(offsetof(CcSlot, channel)), 0, 16},
 };
 
 void setBit(uint8_t& flags, uint8_t bit, bool on) {
@@ -313,8 +309,10 @@ void applySlotKey(CcTemplate& out, CcSlot& s, const char* key, const char* val) 
         }
         case kSlotMode: s.mode = CcSlotMode(nameIndex(kModes, val) + 1); break;
         case kSlotChecksum: s.checksum = CcChecksum(nameIndex(kChecksums, val) + 1); break;
+        case kSlotEncoding: s.encoding = CcEncoding(nameIndex(kEncodings, val)); break;
         case kSlotMsg: parseMsgTokens(val, &s); break;
         case kSlotSkipRecall: setBit(s.flags, 0x01, parseInt(val, 0, 1) != 0); break;   // bit 0: skip bulk preset recall
+        case kSlotSigned: setBit(s.flags, 0x02, parseInt(val, 0, 1) != 0); break;        // bit 1: signed bipolar display
         case kSlotOptionsFrom: {
             const int ref = parseInt(val, 0, int(kCcTemplateMaxSlots) - 1);
             if (ref >= 0 && out.slots[ref].optionsOffset != 0xFFFF) {
@@ -467,15 +465,27 @@ bool parseCcTemplate(const char* text, size_t len, CcTemplate& out) {
     for (int i = 0; i < int(out.slotCount); ++i) {
         CcSlot& s = out.slots[i];
         if (!s.valid) continue;
-        if (s.mode == CcSlotMode::Nrpn && s.nrpn14Bit) {
-            // 14-bit NRPN: two data bytes, range 0..16383.
+        // Determine the valid range based on mode and encoding.
+        bool is14Bit = (s.mode == CcSlotMode::Nrpn && s.nrpn14Bit) || s.mode == CcSlotMode::Rpn;
+        bool isSysex = s.mode == CcSlotMode::SysEx;
+        if (is14Bit) {
+            // 14-bit parameter (NRPN/RPN with nrpn_14bit): two data bytes, range 0..16383.
             if (s.min < 0) s.min = 0; else if (s.min > 16383) s.min = 16383;
             if (s.max < 0) s.max = 0; else if (s.max > 16383) s.max = 16383;
+        } else if (isSysex && s.encoding == CcEncoding::Bit14) {
+            // SysEx with 14bit encoding: two data bytes, range 0..16383.
+            if (s.min < 0) s.min = 0; else if (s.min > 16383) s.min = 16383;
+            if (s.max < 0) s.max = 0; else if (s.max > 16383) s.max = 16383;
+        } else if (isSysex && (s.encoding == CcEncoding::NibLoHi || s.encoding == CcEncoding::NibHiLo)) {
+            // SysEx with split-nibble encoding: two 4-bit nibbles, full 8-bit 0x00..0xFF split into two 4-bit nibbles 0x00..0x0F.
+            if (s.min < 0) s.min = 0; else if (s.min > 255) s.min = 255;
+            if (s.max < 0) s.max = 0; else if (s.max > 255) s.max = 255;
         } else if (s.mode == CcSlotMode::Nrpn) {
             // 7-bit NRPN: a single 7-bit data byte, range 0..127.
             if (s.min < 0) s.min = 0; else if (s.min > 127) s.min = 127;
             if (s.max < 0) s.max = 0; else if (s.max > 127) s.max = 127;
         } else {
+            // Default: 7-bit CC or other single-byte parameter, range 0..255 (original behavior).
             if (s.min < 0) s.min = 0; else if (s.min > 255) s.min = 255;
             if (s.max < 0) s.max = 0; else if (s.max > 255) s.max = 255;
         }
@@ -500,6 +510,9 @@ bool parseCcTemplate(const char* text, size_t len, CcTemplate& out) {
     return true;
 }
 
+// Checksum over msg[start..end], skipping `skip`.
+uint8_t ccChecksum(const uint8_t* msg, int start, int end, int skip, CcChecksum checksum);
+
 uint8_t buildCcMessage(const CcTemplate& tmpl, uint8_t slot, uint8_t channel,
                        uint8_t value, uint8_t* out, uint8_t cap) {
     if (slot >= tmpl.slotCount || slot >= kCcTemplateMaxSlots) return 0;
@@ -510,17 +523,31 @@ uint8_t buildCcMessage(const CcTemplate& tmpl, uint8_t slot, uint8_t channel,
     const uint8_t chByte = uint8_t((channel + tmpl.channelBase) & 0x7F);
     const uint8_t idByte = tmpl.deviceId >= 0 ? uint8_t(tmpl.deviceId & 0x7F) : 0;
 
-    // Scale UI value (0..127) onto the slot's min..max range (signed math)
-    // into one 7-bit data byte. Token indices are byte positions, so
-    // substitution is in place.
-    const uint8_t valByte = uint8_t(scaleCcSlotValue(s, value) & 0x7F);
+    // Scale UI value (0..127) onto the slot's min..max range (signed math).
+    const int32_t scaled = scaleCcSlotValue(s, value);
     const uint8_t n = s.msgLen;
     for (uint8_t i = 0; i < n; ++i) {
         uint8_t b = s.msg[i];
         if (i == s.chIndex) b = chByte;
         else if (i == s.idIndex) b = idByte;
         else if (i == s.csIndex) b = 0;
-        else if (i == s.vvIndex) b = valByte;
+        else if (i == s.vvIndex) {
+            // First value byte: encoding-dependent split of the scaled value.
+            switch (s.encoding) {
+                case CcEncoding::Bit14:      b = uint8_t((scaled >> 7) & 0x7F); break;
+                case CcEncoding::NibLoHi:    b = uint8_t(scaled & 0x0F); break;
+                case CcEncoding::NibHiLo:    b = uint8_t((scaled >> 4) & 0x0F); break;
+                default:                     b = uint8_t(scaled & 0x7F); break;
+            }
+        } else if (i == s.vvIndex2) {
+            // Second value byte.
+            switch (s.encoding) {
+                case CcEncoding::Bit14:      b = uint8_t(scaled & 0x7F); break;
+                case CcEncoding::NibLoHi:    b = uint8_t((scaled >> 4) & 0x0F); break;
+                case CcEncoding::NibHiLo:    b = uint8_t(scaled & 0x0F); break;
+                default:                     b = uint8_t(scaled & 0x7F); break;
+            }
+        }
         out[i] = b;
     }
 
@@ -529,9 +556,27 @@ uint8_t buildCcMessage(const CcTemplate& tmpl, uint8_t slot, uint8_t channel,
         int start = s.csStart > 0 ? s.csStart : (out[0] == 0xF0 ? 1 : 0);
         int last = s.csEnd >= 0 ? s.csEnd : ((n > 1 && out[n - 1] == 0xF7) ? int(n) - 2 : int(n) - 1);
         if (last >= int(n)) last = int(n) - 1;
-        out[s.csIndex] = rolandChecksum(out, start, last, s.csIndex);
+        out[s.csIndex] = ccChecksum(out, start, last, s.csIndex, s.checksum);
     }
     return n;
+}
+
+// Checksum over msg[start..end], skipping `skip`.
+uint8_t ccChecksum(const uint8_t* msg, int start, int end, int skip, CcChecksum checksum) {
+    uint32_t sum = 0;
+    uint32_t xsum = 0;
+    for (int i = start; i <= end; ++i) {
+        if (i == skip) continue;
+        sum += msg[i];
+        xsum ^= msg[i];
+    }
+    switch (checksum) {
+        case CcChecksum::kRoland:
+        case CcChecksum::kYamaha: return uint8_t((128u - (sum & 0x7Fu)) & 0x7Fu);
+        case CcChecksum::kWaldorf: return uint8_t(sum & 0x7Fu);
+        case CcChecksum::kXor: return uint8_t(xsum & 0x7Fu);
+        default: return 0;
+    }
 }
 
 bool emitCcSlotPackets(const CcTemplate& t, uint8_t slot, uint8_t channel, uint8_t value, CcPacketFn send,
@@ -562,6 +607,27 @@ bool emitCcSlotPackets(const CcTemplate& t, uint8_t slot, uint8_t channel, uint8
                 msb = uint8_t(val & 0x7F);
             }
             const uint8_t pairs[4][2] = {{99, s.nrpnMsb}, {98, s.nrpnLsb}, {6, msb}, {38, lsb}};
+            for (int i = 0; i < (s.nrpn14Bit ? 4 : 3); ++i) {
+                const uint8_t msg[3] = {uint8_t(0xB0 | channel), pairs[i][0], pairs[i][1]};
+                send(ctx, msg, 3);
+            }
+            return true;
+        }
+        case CcSlotMode::Rpn: {
+            int32_t val = scaleCcSlotValue(s, value);
+            uint8_t msb = 0, lsb = 0;
+            if (s.nrpn14Bit) {
+                if (val < 0) val = 0;
+                else if (val > 16383) val = 16383;
+                msb = uint8_t((val >> 7) & 0x7F);
+                lsb = uint8_t(val & 0x7F);
+            } else {
+                if (val < 0) val = 0;
+                else if (val > 127) val = 127;
+                msb = uint8_t(val & 0x7F);
+            }
+            // RPN uses CC 101 (MSB) and CC 100 (LSB) instead of NRPN's 99/98.
+            const uint8_t pairs[4][2] = {{101, s.nrpnMsb}, {100, s.nrpnLsb}, {6, msb}, {38, lsb}};
             for (int i = 0; i < (s.nrpn14Bit ? 4 : 3); ++i) {
                 const uint8_t msg[3] = {uint8_t(0xB0 | channel), pairs[i][0], pairs[i][1]};
                 send(ctx, msg, 3);

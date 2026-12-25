@@ -248,6 +248,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.21]
 group=FEG
 label=FEG Type
@@ -317,6 +318,7 @@ max=127
 default=127
 encoding=7bit
 checksum=none
+signed=1
 [slot.27]
 group=AEG
 label=AEG Type
@@ -386,6 +388,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.33]
 group=MEG
 label=MEG Type
@@ -422,6 +425,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.36]
 group=LFO1
 label=LFO1 Shape
@@ -480,6 +484,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.41]
 group=LFO2
 label=LFO2 Shape
@@ -819,6 +824,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.71]
 group=ModMatrix
 label=Mod2 Src
@@ -848,6 +854,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.74]
 group=ModMatrix
 label=Mod3 Src
@@ -877,6 +884,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.77]
 group=ModMatrix
 label=Mod4 Src
@@ -906,6 +914,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.80]
 group=ModMatrix
 label=Mod5 Src
@@ -935,6 +944,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.83]
 group=ModMatrix
 label=Mod6 Src
@@ -993,6 +1003,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.89]
 group=ModMatrix
 label=Mod8 Src
@@ -1022,6 +1033,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.92]
 group=Arp/Seq
 label=Arp Gate

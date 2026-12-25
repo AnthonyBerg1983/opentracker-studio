@@ -25,9 +25,12 @@
 //   msg=F0 41 36 ch 23 20 01 10 vv F7
 //   min=0
 //   max=127
-//   checksum=none         ; none | roland
+//   checksum=none         ; none | roland | yamaha | waldorf | xor
 //   cs_start=1            ; first byte index included in checksum (default 1)
 //   cs_end=-1             ; last byte index included (default -1 = last before F7)
+//   encoding=7bit         ; 7bit | 14bit | nib_lo_hi | nib_hi_lo (two `vv` bytes)
+//   signed=0              ; 0 | 1: bipolar display (raw - (min+max+1)/2) on range slots
+//   channel=0             ; 0 = inherit instrument channel, 1..16 = explicit 1-based MIDI channel
 //
 // Byte tokens inside msg:
 //   ch   -> MIDI channel byte, (channel + channel_base) & 0x7F
@@ -41,6 +44,15 @@
 // Checksum (computed over msg[cs_start..cs_end], written at the `cs` token):
 //   none      : no checksum byte
 //   roland    : (128 - (sum & 0x7F)) & 0x7F
+//   yamaha    : (128 - (sum & 0x7F)) & 0x7F  (same as roland)
+//   waldorf   : sum & 0x7F                   (7-bit additive sum, no negation)
+//   xor       : xor of bytes & 0x7F          (bitwise XOR)
+//
+// Slot modes:
+//   cc    : native Control Change
+//   sysex : raw SysEx message
+//   nrpn  : NRPN (CC 99/98 + data entry 6/38)
+//   rpn   : RPN (CC 101/100 + data entry 6/38)
 #pragma once
 
 #include <cstddef>
@@ -59,9 +71,11 @@ constexpr size_t kCcOptionsPoolBytes = 1536;
 // Max options per slot (48 covers Ambika YAM's 43 waveforms + headroom).
 constexpr uint8_t kCcSlotMaxOptions = 48;
 
-enum class CcSlotMode : uint8_t { Cc = 0, SysEx = 1, Nrpn = 2 };
+enum class CcSlotMode : uint8_t { Cc = 0, SysEx = 1, Nrpn = 2, Rpn = 3 };
 
-enum class CcChecksum : uint8_t { kNone = 0, kRoland = 1 };
+enum class CcChecksum : uint8_t { kNone = 0, kRoland = 1, kYamaha = 2, kWaldorf = 3, kXor = 4 };
+
+enum class CcEncoding : uint8_t { Bit7 = 0, Bit14 = 1, NibLoHi = 2, NibHiLo = 3 };
 
 // Control type of a slot. kUnset means "infer from min/max/options":
 //   min==0 && max==1 && no options -> Toggle
@@ -96,17 +110,20 @@ struct CcSlot {
     uint16_t optionsOffset = 0xFFFF;   // offset into CcTemplate::optionPool (0xFFFF = none)
     uint8_t optionCount = 0;           // number of pipe-separated options
     uint8_t defaultVal = 0;       // value loaded into values[N] when the template loads
-    uint8_t flags = 0;            // bit 0 = skip_recall (opt out of bulk preset recall)
+    uint8_t flags = 0;            // bit 0 = skip_recall (opt out of bulk preset recall), bit 1 = signed (bipolar display)
     CcChecksum checksum = CcChecksum::kNone;
     int8_t csStart = 1;           // first msg byte index in checksum range
     int8_t csEnd = -1;            // last msg byte index (-1 = last before F7)
+    CcEncoding encoding = CcEncoding::Bit7;  // value encoding for multi-byte SysEx slots
     uint8_t msg[32] = {};         // literal bytes; token positions tracked separately
     uint8_t msgLen = 0;           // number of valid bytes in msg
     uint8_t chIndex = 0xFF;       // position of `ch` token in msg (0xFF = none)
     uint8_t idIndex = 0xFF;       // position of `id` token in msg (0xFF = none)
     uint8_t vvIndex = 0xFF;       // position of the value byte in msg (0xFF = none)
+    uint8_t vvIndex2 = 0xFF;      // position of a second value byte (14-bit / split-nibble)
     uint8_t csIndex = 0xFF;       // position of `cs` checksum placeholder (0xFF = none)
     bool valid = false;           // true when this slot was defined in the file
+    uint8_t channel = 0;          // 0 = inherit instrument channel, 1..16 = explicit 1-based channel
 };
 
 // One parsed template: synth header + up to kCcTemplateMaxSlots slots.

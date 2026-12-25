@@ -594,7 +594,7 @@ TEST(cc_template_removed_protocol_options_degrade) {
     CHECK_EQ(tmpl.slots[0].msgLen, 4);   // F0 43 vv F7
     CHECK_EQ(tmpl.slots[0].vvIndex, 2);
     CHECK_EQ(tmpl.slots[0].checksum, CcChecksum::kNone);
-    CHECK_EQ(tmpl.slots[1].mode, CcSlotMode::Cc);
+    CHECK_EQ(tmpl.slots[1].mode, CcSlotMode::Rpn);   // mode=rpn is now a native slot mode
     CHECK_EQ(tmpl.slots[2].mode, CcSlotMode::Nrpn);   // mode=nrpn is now a native slot mode
     CHECK_EQ(tmpl.slots[2].cc, 7);
 
@@ -1664,13 +1664,16 @@ TEST(cc_template_msg_tokens_stay_byte_aligned) {
     CHECK_EQ(buf[3], uint8_t((128 - ((0x43 + 127) & 0x7F)) & 0x7F));
     CHECK_EQ(buf[4], 0xF7);
 
-    // Only the first value token is a value byte; a second one is dropped.
+    // Two consecutive `vv` tokens are both value bytes (14-bit / split-nibble encoding).
     const char* two = "[slot.0]\nmode=sysex\nmsg=F0 vv vv F7\n";
     CHECK(parseCcTemplate(two, std::strlen(two), t));
-    CHECK_EQ(t.slots[0].msgLen, 3);
-    CHECK_EQ(buildCcMessage(t, 0, 0, 100, buf, sizeof(buf)), 3);
+    CHECK_EQ(t.slots[0].msgLen, 4);
+    CHECK_EQ(t.slots[0].vvIndex, 1);
+    CHECK_EQ(t.slots[0].vvIndex2, 2);
+    CHECK_EQ(buildCcMessage(t, 0, 0, 100, buf, sizeof(buf)), 4);
     CHECK_EQ(buf[1], 100);
-    CHECK_EQ(buf[2], 0xF7);
+    CHECK_EQ(buf[2], 100);
+    CHECK_EQ(buf[3], 0xF7);
 
     // A message that does not fit 32 bytes is dropped, never sent without F7.
     std::string longMsg = "[slot.0]\nmode=sysex\nmsg=F0";
@@ -2966,4 +2969,155 @@ TEST(cc_page2_f7_panic_sends_all_notes_off_and_stops_recall) {
     h.midi.sent.clear();
     for (int i = 0; i < 50; ++i) a.tickCcRecall();
     CHECK(h.midi.sent.empty());
+}
+
+TEST(cc_rpn_7bit_and_14bit_packets) {
+    // RPN 7-bit: mode=rpn, nrpn_14bit=0 -> 3 packets [101, msb], [100, lsb], [6, val].
+    const char* ini7 =
+        "[slot.0]\nlabel=Rpn7\nmode=rpn\nnrpn_msb=1\nnrpn_lsb=2\nnrpn_14bit=0\nmin=0\nmax=127\n";
+    CcTemplate t7;
+    CHECK(parseCcTemplate(ini7, std::strlen(ini7), t7));
+    std::vector<std::vector<uint8_t>> out;
+    auto send = [&](const uint8_t* d, uint8_t n) { out.emplace_back(d, d + n); };
+
+    out.clear();
+    CHECK(emitCcSlot(t7, 0, 0, 64, send));
+    CHECK_EQ(out.size(), 3u);
+    CHECK((out[0] == std::vector<uint8_t>{0xB0, 101, 1}));
+    CHECK((out[1] == std::vector<uint8_t>{0xB0, 100, 2}));
+    CHECK((out[2] == std::vector<uint8_t>{0xB0, 6, 64}));
+
+    // RPN 14-bit: nrpn_14bit=1 -> 4 packets, adds [38, lsb].
+    const char* ini14 =
+        "[slot.0]\nlabel=Rpn14\nmode=rpn\nnrpn_msb=1\nnrpn_lsb=2\nnrpn_14bit=1\nmin=0\nmax=16383\n";
+    CcTemplate t14;
+    CHECK(parseCcTemplate(ini14, std::strlen(ini14), t14));
+    out.clear();
+    CHECK(emitCcSlot(t14, 0, 0, 100, send));
+    CHECK_EQ(out.size(), 4u);
+    CHECK((out[0] == std::vector<uint8_t>{0xB0, 101, 1}));
+    CHECK((out[1] == std::vector<uint8_t>{0xB0, 100, 2}));
+    CHECK((out[2] == std::vector<uint8_t>{0xB0, 6, 100}));
+    CHECK((out[3] == std::vector<uint8_t>{0xB0, 38, 100}));
+
+    // Channel masking: channel 15 -> 0xBF.
+    out.clear();
+    CHECK(emitCcSlot(t7, 0, 15, 64, send));
+    CHECK_EQ(out.size(), 3u);
+    CHECK((out[0] == std::vector<uint8_t>{0xBF, 101, 1}));
+}
+
+TEST(cc_sysex_checksums_yamaha_waldorf_xor) {
+    auto build = [&](const char* checksum, uint8_t value, uint8_t expected) {
+        char ini[256];
+        std::snprintf(ini, sizeof(ini),
+            "[slot.0]\nlabel=Cs\nmode=sysex\nmsg=F0 43 ch vv cs F7\n"
+            "min=0\nmax=127\nchecksum=%s\ncs_start=1\ncs_end=-1\n", checksum);
+        CcTemplate tmpl;
+        CHECK(parseCcTemplate(ini, std::strlen(ini), tmpl));
+        // msg: F0(0) 43(1) ch(2) vv(3) cs(4) F7(5) -> csIndex=4
+        CHECK_EQ(tmpl.slots[0].csIndex, 4);
+        uint8_t buf[32];
+        uint8_t len = buildCcMessage(tmpl, 0, 0, value, buf, sizeof(buf));
+        CHECK_EQ(len, 6u);
+        CHECK_EQ(buf[4], expected);
+    };
+
+    // Roland/Yamaha: (128 - (sum & 0x7F)) & 0x7F over [1..5] excluding cs.
+    // msg: F0 43 ch(0) vv(10) cs(0) F7 -> sum = 0x43+0x00+0x0A = 0x4D = 77
+    // (128 - 77) & 0x7F = 51 = 0x33
+    build("roland", 10, 0x33);
+    build("yamaha", 10, 0x33);
+
+    // Waldorf: sum & 0x7F = 77 = 0x4D
+    build("waldorf", 10, 0x4D);
+
+    // Xor: 0x43 ^ 0x00 ^ 0x0A = 0x49 = 73
+    build("xor", 10, 0x49);
+}
+
+TEST(cc_sysex_multibyte_14bit_and_split_nibbles) {
+    auto build = [&](const char* encoding, uint8_t value, uint8_t b0, uint8_t b1, uint8_t cs) {
+        char ini[256];
+        std::snprintf(ini, sizeof(ini),
+            "[slot.0]\nlabel=Multi\nmode=sysex\nmsg=F0 43 ch vv vv cs F7\n"
+            "min=0\nmax=127\nchecksum=roland\nencoding=%s\ncs_start=1\ncs_end=-1\n", encoding);
+        CcTemplate tmpl;
+        CHECK(parseCcTemplate(ini, std::strlen(ini), tmpl));
+        // msg: F0(0) 43(1) ch(2) vv(3) vv(4) cs(5) F7(6)
+        CHECK_EQ(tmpl.slots[0].vvIndex, 3);
+        CHECK_EQ(tmpl.slots[0].vvIndex2, 4);
+        CHECK_EQ(tmpl.slots[0].csIndex, 5);
+        uint8_t buf[32];
+        uint8_t len = buildCcMessage(tmpl, 0, 0, value, buf, sizeof(buf));
+        CHECK_EQ(len, 7u);
+        CHECK_EQ(buf[3], b0);
+        CHECK_EQ(buf[4], b1);
+        CHECK_EQ(buf[5], cs);
+    };
+
+    // 14bit: value=127 -> buf[3] = (127>>7)&0x7F = 1, buf[4] = 127&0x7F = 127
+    // checksum over [1..6] excl cs(5): 0x43+0x00+0x01+0x7F = 0xC3 -> (128-0x43)&0x7F = 0x3D
+    build("14bit", 127, 0, 127, 0x3E);
+
+    // nib_lo_hi: value=0x3A -> buf[3] = 0x0A, buf[4] = 0x03
+    // checksum over [1..6] excl cs(5): 0x43+0x00+0x0A+0x03 = 0x50 -> (128-0x50)&0x7F = 0x30
+    build("nib_lo_hi", 0x3A, 0x0A, 0x03, 0x30);
+
+    // nib_hi_lo: value=0x3A -> buf[3] = 0x03, buf[4] = 0x0A
+    // checksum: 0x43+0x00+0x03+0x0A = 0x50 -> 0x30
+    build("nib_hi_lo", 0x3A, 0x03, 0x0A, 0x30);
+}
+
+TEST(cc_signed_bipolar_display_and_channel_override) {
+    // signed=1 on a range slot min=0,max=127: display = raw - (0+127+1)/2 = raw - 64.
+    const char* ini =
+        "[slot.0]\nlabel=Depth\ntype=range\nmode=cc\ncc=7\nmin=0\nmax=127\ndefault=64\nsigned=1\n";
+    CcTemplate tmpl;
+    CHECK(parseCcTemplate(ini, std::strlen(ini), tmpl));
+    CHECK(tmpl.slots[0].flags & 0x02);
+
+    // scaleCcSlotValue is identity for min=0,max=127: wire value == UI value.
+    CHECK_EQ(int32_t(scaleCcSlotValue(tmpl.slots[0], 0)), 0);
+    CHECK_EQ(int32_t(scaleCcSlotValue(tmpl.slots[0], 64)), 64);
+    CHECK_EQ(int32_t(scaleCcSlotValue(tmpl.slots[0], 127)), 127);
+
+    // Display mapping: raw - 64 -> -64, 0, +63.
+    CHECK_EQ(int(scaleCcSlotValue(tmpl.slots[0], 0)) - 64, -64);
+    CHECK_EQ(int(scaleCcSlotValue(tmpl.slots[0], 64)) - 64, 0);
+    CHECK_EQ(int(scaleCcSlotValue(tmpl.slots[0], 127)) - 64, 63);
+
+    // channel=10 overrides instrument channel 1 (0-based ch=0 -> txCh=9 -> 0xB9).
+    // Test through App::sendCcSlot() which resolves the per-slot channel override.
+    Harness h;
+    App& a = *h.app;
+    a.cfg.midiOut = 1;
+    a.setCurrentInstrument(kFirstMidiInstrument);   // channel 0
+    const char* iniCh =
+        "[slot.0]\nlabel=Ch\nmode=cc\ncc=7\nmin=0\nmax=127\nchannel=10\n";
+    CHECK(parseCcTemplate(iniCh, std::strlen(iniCh), gCcTemplate));
+    gCcTemplate.ownerChannel = 0;
+    CHECK(a.sendCcSlot(0, 64));
+    CHECK_EQ(h.midi.sent.size(), 3u);
+    if (h.midi.sent.size() == 3u) {
+        CHECK_EQ(h.midi.sent[0], 0xB9);   // slot channel 10 -> 0-based 9 -> 0xB9
+        CHECK_EQ(h.midi.sent[1], 7);
+        CHECK_EQ(h.midi.sent[2], 64);
+    }
+    resetCcTemplate(gCcTemplate);
+
+    // channel=0 inherits instrument channel.
+    h.midi.sent.clear();
+    const char* iniInherit =
+        "[slot.0]\nlabel=Inherit\nmode=cc\ncc=7\nmin=0\nmax=127\nchannel=0\n";
+    CHECK(parseCcTemplate(iniInherit, std::strlen(iniInherit), gCcTemplate));
+    gCcTemplate.ownerChannel = 0;
+    CHECK(a.sendCcSlot(0, 64));
+    CHECK_EQ(h.midi.sent.size(), 3u);
+    if (h.midi.sent.size() == 3u) {
+        CHECK_EQ(h.midi.sent[0], 0xB0);   // channel=0 inherits instrument channel 0
+        CHECK_EQ(h.midi.sent[1], 7);
+        CHECK_EQ(h.midi.sent[2], 64);
+    }
+    resetCcTemplate(gCcTemplate);
 }

@@ -259,6 +259,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.21]
 group=FEG
 label=FEG Type
@@ -330,6 +331,7 @@ max=127
 default=127
 encoding=7bit
 checksum=none
+signed=1
 [slot.27]
 group=AEG
 label=AEG Type
@@ -401,6 +403,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.33]
 group=MEG
 label=MEG Type
@@ -439,6 +442,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.36]
 group=LFO1
 label=LFO1 Shape
@@ -500,6 +504,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.41]
 group=LFO2
 label=LFO2 Shape
@@ -561,6 +566,7 @@ max=127
 default=64
 encoding=7bit
 checksum=none
+signed=1
 [slot.46]
 group=LFO3
 label=LFO3 Shape
@@ -610,6 +616,7 @@ max=127
 default=0
 encoding=7bit
 checksum=none
+signed=1
 
 
 

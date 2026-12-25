@@ -499,6 +499,7 @@ mode=cc
 cc=20
 max=127
 default=64
+signed=1
 [slot.65]
 group=Osc1
 label=O1 Pch LFO1
@@ -506,6 +507,7 @@ mode=cc
 cc=21
 max=127
 default=64
+signed=1
 [slot.66]
 group=Osc1
 label=O1 Wdth E2
@@ -513,6 +515,7 @@ mode=cc
 cc=43
 max=127
 default=64
+signed=1
 [slot.67]
 group=Osc1
 label=O1 Wdth L1
@@ -520,6 +523,7 @@ mode=cc
 cc=46
 max=127
 default=64
+signed=1
 [slot.68]
 group=Osc1
 label=O1 Sync E2
@@ -548,6 +552,7 @@ mode=cc
 cc=66
 max=127
 default=64
+signed=1
 [slot.72]
 group=Osc1
 label=O1 Wdth L2
@@ -555,6 +560,7 @@ mode=cc
 cc=69
 max=127
 default=64
+signed=1
 [slot.73]
 group=Osc2
 label=O2 Pitch E2
@@ -562,6 +568,7 @@ mode=cc
 cc=25
 max=127
 default=64
+signed=1
 [slot.74]
 group=Osc2
 label=O2 Pch LFO1
@@ -569,6 +576,7 @@ mode=cc
 cc=26
 max=127
 default=64
+signed=1
 [slot.75]
 group=Osc2
 label=O2 Wdth E2
@@ -576,6 +584,7 @@ mode=cc
 cc=44
 max=127
 default=64
+signed=1
 [slot.76]
 group=Osc2
 label=O2 Wdth L1
@@ -583,6 +592,7 @@ mode=cc
 cc=47
 max=127
 default=64
+signed=1
 [slot.77]
 group=Osc2
 label=O2 Sync E2
@@ -611,6 +621,7 @@ mode=cc
 cc=67
 max=127
 default=64
+signed=1
 [slot.81]
 group=Osc2
 label=O2 Wdth L2
@@ -618,6 +629,7 @@ mode=cc
 cc=70
 max=127
 default=64
+signed=1
 [slot.82]
 group=Osc3
 label=O3 Pitch E2
@@ -625,6 +637,7 @@ mode=cc
 cc=40
 max=127
 default=64
+signed=1
 [slot.83]
 group=Osc3
 label=O3 Pch LFO1
@@ -632,6 +645,7 @@ mode=cc
 cc=41
 max=127
 default=64
+signed=1
 [slot.84]
 group=Osc3
 label=O3 Wdth E2
@@ -639,6 +653,7 @@ mode=cc
 cc=45
 max=127
 default=64
+signed=1
 [slot.85]
 group=Osc3
 label=O3 Wdth L1
@@ -646,6 +661,7 @@ mode=cc
 cc=48
 max=127
 default=64
+signed=1
 [slot.86]
 group=Osc3
 label=O3 Sync E2
@@ -674,6 +690,7 @@ mode=cc
 cc=68
 max=127
 default=64
+signed=1
 [slot.90]
 group=Osc3
 label=O3 Wdth L2
@@ -681,6 +698,7 @@ mode=cc
 cc=71
 max=127
 default=64
+signed=1
 [slot.91]
 group=Mix
 label=O1 Mix E2
@@ -716,6 +734,7 @@ mode=cc
 cc=35
 max=127
 default=64
+signed=1
 [slot.96]
 group=VCF
 label=Freq Env3
@@ -723,6 +742,7 @@ mode=cc
 cc=59
 max=127
 default=64
+signed=1
 [slot.97]
 group=VCF
 label=Freq LFO1
@@ -730,6 +750,7 @@ mode=cc
 cc=60
 max=127
 default=64
+signed=1
 [slot.98]
 group=VCF
 label=Res Env2
@@ -737,6 +758,7 @@ mode=cc
 cc=72
 max=127
 default=64
+signed=1
 [slot.99]
 group=VCF
 label=Res LFO1
@@ -880,6 +902,7 @@ nrpn_msb=0
 nrpn_lsb=2
 max=127
 default=64
+signed=1
 [slot.118]
 group=ModMtx
 label=M2 Src
@@ -906,6 +929,7 @@ nrpn_msb=0
 nrpn_lsb=5
 max=127
 default=64
+signed=1
 [slot.121]
 group=ModMtx
 label=M3 Src
@@ -932,6 +956,7 @@ nrpn_msb=0
 nrpn_lsb=8
 max=127
 default=64
+signed=1
 [slot.124]
 group=ModMtx
 label=M4 Src
@@ -958,6 +983,7 @@ nrpn_msb=0
 nrpn_lsb=11
 max=127
 default=64
+signed=1
 [slot.127]
 group=ModMtx
 label=M5 Src
@@ -984,6 +1010,7 @@ nrpn_msb=0
 nrpn_lsb=14
 max=127
 default=64
+signed=1
 [slot.130]
 group=ModMtx
 label=M6 Src
@@ -1010,6 +1037,7 @@ nrpn_msb=0
 nrpn_lsb=17
 max=127
 default=64
+signed=1
 [slot.133]
 group=ModMtx
 label=M7 Src
@@ -1036,6 +1064,7 @@ nrpn_msb=0
 nrpn_lsb=20
 max=127
 default=64
+signed=1
 [slot.136]
 group=ModMtx
 label=M8 Src
@@ -1062,6 +1091,7 @@ nrpn_msb=0
 nrpn_lsb=23
 max=127
 default=64
+signed=1
 [slot.139]
 group=ModMtx
 label=M9 Src
@@ -1088,6 +1118,7 @@ nrpn_msb=0
 nrpn_lsb=26
 max=127
 default=64
+signed=1
 [slot.142]
 group=ModMtx
 label=M10 Src
@@ -1114,6 +1145,7 @@ nrpn_msb=0
 nrpn_lsb=29
 max=127
 default=64
+signed=1
 [slot.145]
 group=ModMtx
 label=M11 Src
@@ -1140,6 +1172,7 @@ nrpn_msb=0
 nrpn_lsb=32
 max=127
 default=64
+signed=1
 [slot.148]
 group=ModMtx
 label=M12 Src
@@ -1166,6 +1199,7 @@ nrpn_msb=0
 nrpn_lsb=35
 max=127
 default=64
+signed=1
 [slot.151]
 group=ModMtx
 label=M13 Src
@@ -1192,6 +1226,7 @@ nrpn_msb=0
 nrpn_lsb=38
 max=127
 default=64
+signed=1
 [slot.154]
 group=ModMtx
 label=M14 Src
@@ -1218,6 +1253,7 @@ nrpn_msb=0
 nrpn_lsb=41
 max=127
 default=64
+signed=1
 [slot.157]
 group=ModMtx
 label=M15 Src
@@ -1244,6 +1280,7 @@ nrpn_msb=0
 nrpn_lsb=44
 max=127
 default=64
+signed=1
 [slot.160]
 group=ModMtx
 label=M16 Src
@@ -1270,6 +1307,7 @@ nrpn_msb=0
 nrpn_lsb=47
 max=127
 default=64
+signed=1
 [slot.163]
 group=ModMtx
 label=M17 Src
@@ -1296,6 +1334,7 @@ nrpn_msb=0
 nrpn_lsb=50
 max=127
 default=64
+signed=1
 [slot.166]
 group=ModMtx
 label=M18 Src
@@ -1322,6 +1361,7 @@ nrpn_msb=0
 nrpn_lsb=53
 max=127
 default=64
+signed=1
 [slot.169]
 group=ModMtx
 label=M19 Src
@@ -1348,6 +1388,7 @@ nrpn_msb=0
 nrpn_lsb=56
 max=127
 default=64
+signed=1
 [slot.172]
 group=ModMtx
 label=M20 Src
@@ -1374,3 +1415,4 @@ nrpn_msb=0
 nrpn_lsb=59
 max=127
 default=64
+signed=1
