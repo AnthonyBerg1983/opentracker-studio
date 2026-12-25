@@ -178,6 +178,20 @@ TEST(din_pump_realtime_respects_pacing_budgets) {
     CHECK(out[1] == 0xF0);
 }
 
+TEST(multiple_realtime_bytes_and_clock_telemetry) {
+    static MidiTxQueue q;
+    q = MidiTxQueue{};
+    const uint8_t clocks[3] = {0xF8, 0xF8, 0xF8};
+    CHECK(q.pushTransaction(clocks, 1, 100));
+    CHECK(q.pushTransaction(clocks + 1, 1, 200));
+    CHECK(q.pushTransaction(clocks + 2, 1, 300));
+    std::vector<uint8_t> out;
+    CHECK_EQ(q.pump(3, 1000, [&](uint8_t b) { out.push_back(b); },
+                   0, 320), 3u);
+    CHECK(out == std::vector<uint8_t>({0xF8, 0xF8, 0xF8}));
+    CHECK_EQ(q.clkCount, 3u);
+}
+
 TEST(priority_classification_uses_complete_channel_messages) {
     MidiTxQueue balanced;
     balanced = MidiTxQueue{};
