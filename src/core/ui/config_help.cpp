@@ -120,14 +120,14 @@ int configHelpCount() {
 const char* configHelpForValue(int cat, int opt, int value) {
     if (cat == 2 && opt == 12) {
         static const char* const kMidiPriorityHelp[] = {
-            "Balanced interleaves ordinary channel voice traffic evenly and avoids giving one message "
-            "type a permanent advantage.",
-            "Clock First favors MIDI clock and Real-Time traffic so timing-sensitive System Real-Time "
-            "messages reach the wire with minimal delay.",
-            "Notes & Mod favors notes, modulation and related control data while keeping other channel "
-            "traffic behind it in the low-priority tier.",
-            "Strict FIFO preserves receive order for channel voice messages and disables priority "
-            "reordering.",
+            "Balanced promotes notes, polyphonic aftertouch, program change and pitch bend. Control "
+            "changes remain ordinary traffic.",
+            "Clock First prioritizes System Real-Time traffic such as MIDI Clock. It does not promote "
+            "ordinary notes or controllers.",
+            "Notes & Mod promotes notes, polyphonic and channel aftertouch, program change, pitch bend, "
+            "and CC1/CC64.",
+            "Strict FIFO disables priority promotion and preserves receive order for channel voice "
+            "messages.",
         };
         value &= 3;
         return kMidiPriorityHelp[value];

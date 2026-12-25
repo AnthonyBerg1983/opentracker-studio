@@ -41,6 +41,14 @@ TEST(midi_tx_priority_channel_helpers) {
     CHECK_EQ(c.midiTxPrioChannel, 0u);
 }
 
+TEST(midi_tx_priority_live_help_updates_by_picker_value) {
+    CHECK(configHelpForValue(2, 12, 0) != nullptr);
+    CHECK(configHelpForValue(2, 12, 1) != nullptr);
+    CHECK(configHelpForValue(2, 12, 2) != nullptr);
+    CHECK(configHelpForValue(2, 12, 3) != nullptr);
+    CHECK(configHelpForValue(2, 12, 0) != configHelpForValue(2, 12, 1));
+}
+
 TEST(config_brightness_applies_backlight) {
     Harness h;
     App& a = *h.app;

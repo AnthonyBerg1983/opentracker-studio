@@ -19,8 +19,9 @@ struct MidiTxQueue {
 
     static constexpr uint32_t kSize = 1024;   // power of two
     static constexpr uint32_t kHiSize = 256;
+    static constexpr uint32_t kLoDescSize = 128;
+    static constexpr uint32_t kHiDescSize = 64;
     static constexpr uint32_t kHiPriorityMaxStreak = 8;
-    static constexpr uint32_t kDescSize = 8;
     struct Descriptor {
         uint32_t start;
         uint32_t len;
@@ -29,8 +30,8 @@ struct MidiTxQueue {
     volatile uint32_t head = 0, tail = 0;
     uint8_t hiBuf[kHiSize];
     volatile uint32_t hiHead = 0, hiTail = 0;
-    Descriptor loDesc[kDescSize] = {};
-    Descriptor hiDesc[kDescSize] = {};
+    Descriptor loDesc[kLoDescSize] = {};
+    Descriptor hiDesc[kHiDescSize] = {};
     volatile uint32_t loDescHead = 0, loDescTail = 0;
     volatile uint32_t hiDescHead = 0, hiDescTail = 0;
     bool active = false;
@@ -58,22 +59,30 @@ struct MidiTxQueue {
             return modeForChannel(status & 0x0Fu);
         return uint8_t(PriorityMode::kStrictFifo);
     }
-    bool statusIsHigh(uint8_t status) const {
-        if (status >= 0xF8) {
+    bool isHighPriorityMsg(const uint8_t* d, uint32_t n) const {
+        if (!d || n == 0) return false;
+        const uint8_t status = d[0];
+        if (status >= 0xF8)
             return (globalPriority & 0x03u) != uint8_t(PriorityMode::kStrictFifo);
+        if (status >= 0xF0) return false;
+        if (status < 0x80) return false;  // running status is not classified here
+
+        const uint8_t type = status & 0xF0;
+        const uint8_t mode = modeForChannel(status & 0x0Fu);
+        if (mode == uint8_t(PriorityMode::kStrictFifo)) return false;
+        if (mode == uint8_t(PriorityMode::kClockFirst)) return false;
+        if (mode == uint8_t(PriorityMode::kNotesAndMod)) {
+            if (type == 0x80 || type == 0x90 || type == 0xA0 ||
+                type == 0xC0 || type == 0xD0 || type == 0xE0)
+                return true;
+            if (type == 0xB0 && n >= 2)
+                return d[1] == 1 || d[1] == 64;
+            return false;
         }
-        if (status >= 0x80 && status < 0xF0) {
-            const uint8_t mode = modeForChannel(status & 0x0Fu);
-            if (mode == uint8_t(PriorityMode::kStrictFifo)) return false;
-            if (mode == uint8_t(PriorityMode::kClockFirst)) return status < 0xC0 || status >= 0xE0;
-            if (mode == uint8_t(PriorityMode::kNotesAndMod)) {
-                return (status >= 0x80 && status < 0xC0) ||
-                       ((status & 0xF0) == 0xB0) ||
-                       ((status & 0xF0) == 0xE0);
-            }
-            return (status >= 0x80 && status < 0xA0) ||
-                   ((status & 0xF0) == 0xB0);
-        }
+        // Balanced
+        if (type == 0x80 || type == 0x90 || type == 0xA0 ||
+            type == 0xC0 || type == 0xE0)
+            return true;
         return false;
     }
 
@@ -82,6 +91,15 @@ struct MidiTxQueue {
     uint32_t clkPos = 0, clkAtUs = 0;
     bool clkPending = false;
     bool clkQueueHigh = false;
+    struct ClockRecord {
+        uint32_t pos;
+        uint32_t atUs;
+        bool high;
+        bool pending;
+    };
+    static constexpr uint32_t kClockRecordSize = 64;
+    ClockRecord clockRecords[kClockRecordSize] = {};
+    volatile uint32_t clockHead = 0, clockTail = 0;
     uint32_t clkLateMaxUs = 0, clkCount = 0;
 
     uint32_t used() const { return head - tail; }
@@ -96,14 +114,15 @@ struct MidiTxQueue {
     // unchanged and increments the tier's drop counter once.
     bool pushTransaction(const uint8_t* d, uint32_t n, uint32_t nowUs) {
         if (!d || n == 0) return false;
-        const bool high = n > 0 && statusIsHigh(d[0]);
+        const bool high = isHighPriorityMsg(d, n);
         uint8_t* dst = high ? hiBuf : buf;
         const uint32_t size = high ? kHiSize : kSize;
         volatile uint32_t& h = high ? hiHead : head;
         const uint32_t t = high ? hiTail : tail;
         volatile uint32_t& dh = high ? hiDescHead : loDescHead;
         volatile uint32_t& dt = high ? hiDescTail : loDescTail;
-        if (n > size - (h - t) || dh - dt >= kDescSize) {
+        const uint32_t descSize = high ? kHiDescSize : kLoDescSize;
+        if (n > size - (h - t) || dh - dt >= descSize) {
             if (high) ++hiDropped; else ++loDropped;
             return false;
         }
@@ -116,10 +135,19 @@ struct MidiTxQueue {
                 clkQueueHigh = high;
                 clkAtUs = nowUs;
             }
+            if (d[i] == 0xF8 && clockHead - clockTail < kClockRecordSize) {
+                ClockRecord& record =
+                    clockRecords[clockHead & (kClockRecordSize - 1)];
+                record.pos = p;
+                record.atUs = nowUs;
+                record.high = high;
+                record.pending = true;
+                clockHead = clockHead + 1;
+            }
         }
         h = h + n;
-        Descriptor& desc = high ? hiDesc[dh & (kDescSize - 1)]
-                                : loDesc[dh & (kDescSize - 1)];
+        Descriptor& desc = high ? hiDesc[dh & (kHiDescSize - 1)]
+                                : loDesc[dh & (kLoDescSize - 1)];
         desc.start = h - n;
         desc.len = n;
         dh = dh + 1;
@@ -148,11 +176,11 @@ struct MidiTxQueue {
                 const bool relief = loWaiting && hiStreak >= kHiPriorityMaxStreak;
                 activeHigh = hiWaiting && (!loWaiting || !relief);
                 if (activeHigh) {
-                    Descriptor& d = hiDesc[hiDescTail & (kDescSize - 1)];
+                    Descriptor& d = hiDesc[hiDescTail & (kHiDescSize - 1)];
                     activePos = d.start;
                     activeRemaining = d.len;
                 } else {
-                    Descriptor& d = loDesc[loDescTail & (kDescSize - 1)];
+                    Descriptor& d = loDesc[loDescTail & (kLoDescSize - 1)];
                     activePos = d.start;
                     activeRemaining = d.len;
                 }
@@ -181,6 +209,36 @@ struct MidiTxQueue {
                     if (late > clkLateMaxUs) clkLateMaxUs = late;
                     clkPending = false;
                 }
+                for (uint32_t r = clockTail; r != clockHead; ++r) {
+                    ClockRecord& record =
+                        clockRecords[r & (kClockRecordSize - 1)];
+                    if (record.pending && record.high == activeHigh &&
+                        record.pos == activePos - 1) {
+                        record.pending = false;
+                        const int32_t waited = int32_t(nowUs - record.atUs);
+                        const uint32_t late = waited > 0 ? uint32_t(waited) : 0u;
+                        if (late > clkLateMaxUs) clkLateMaxUs = late;
+                        while (clockTail != clockHead &&
+                               !clockRecords[clockTail & (kClockRecordSize - 1)].pending)
+                            clockTail = clockTail + 1;
+                        break;
+                    }
+                }
+                for (uint32_t r = clockTail; r != clockHead; ++r) {
+                    ClockRecord& record =
+                        clockRecords[r & (kClockRecordSize - 1)];
+                    if (record.pending && record.high == activeHigh &&
+                        record.pos == activePos - 1) {
+                        record.pending = false;
+                        const int32_t waited = int32_t(nowUs - record.atUs);
+                        const uint32_t late = waited > 0 ? uint32_t(waited) : 0u;
+                        if (late > clkLateMaxUs) clkLateMaxUs = late;
+                        while (clockTail != clockHead &&
+                               !clockRecords[clockTail & (kClockRecordSize - 1)].pending)
+                            clockTail = clockTail + 1;
+                        break;
+                    }
+                }
             }
             if (activeRemaining == 0) {
                 active = false;
@@ -197,13 +255,13 @@ struct MidiTxQueue {
     }
 
     template <class Put>
-    uint32_t pumpDin(uint32_t hiRoom, uint32_t loRoom, uint32_t nowUs, Put put,
+    uint32_t pumpDin(uint32_t hiRoom, uint32_t loRoom, uint32_t totalRoom, uint32_t nowUs, Put put,
                      uint32_t aheadBytes = 0, uint32_t byteUs = 0) {
         uint32_t n = 0;
         lastPumpedHi = 0;
         lastPumpedLo = 0;
         lastKindCount = 0;
-        const uint32_t limit = hiRoom + loRoom;
+        const uint32_t limit = hiRoom + loRoom < totalRoom ? hiRoom + loRoom : totalRoom;
         while (n < limit) {
             if (active && activeRemaining == 0) active = false;
             if (!active) {
@@ -213,11 +271,11 @@ struct MidiTxQueue {
                 const bool relief = loWaiting && hiStreak >= kHiPriorityMaxStreak;
                 activeHigh = hiWaiting && (!loWaiting || !relief);
                 if (activeHigh) {
-                    Descriptor& d = hiDesc[hiDescTail & (kDescSize - 1)];
+                    Descriptor& d = hiDesc[hiDescTail & (kHiDescSize - 1)];
                     activePos = d.start;
                     activeRemaining = d.len;
                 } else {
-                    Descriptor& d = loDesc[loDescTail & (kDescSize - 1)];
+                    Descriptor& d = loDesc[loDescTail & (kLoDescSize - 1)];
                     activePos = d.start;
                     activeRemaining = d.len;
                 }

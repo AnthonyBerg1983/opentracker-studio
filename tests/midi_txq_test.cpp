@@ -144,3 +144,37 @@ TEST(active_transaction_is_continued_before_other_transactions) {
     CHECK(out[0] == 0xF8);   // Sysex is low priority, clock is high
     CHECK_EQ(q.pump(64, 0, [&](uint8_t b) { out.push_back(b); }), 37u);
 }
+
+TEST(priority_classification_uses_complete_channel_messages) {
+    MidiTxQueue balanced;
+    balanced = MidiTxQueue{};
+    balanced.channelPriority = 0;
+    CHECK(balanced.isHighPriorityMsg((const uint8_t*)"\x90\x40\x64", 3));
+    CHECK(balanced.isHighPriorityMsg((const uint8_t*)"\xE2\x00\x40", 3));
+    CHECK(!balanced.isHighPriorityMsg((const uint8_t*)"\xB1\x01\x40", 3));
+    MidiTxQueue clock;
+    clock = MidiTxQueue{};
+    clock.globalPriority = 1;
+    clock.channelPriority = 1;
+    CHECK(!clock.isHighPriorityMsg((const uint8_t*)"\x90\x40\x64", 3));
+    CHECK(clock.isHighPriorityMsg((const uint8_t*)"\xF8", 1));
+    MidiTxQueue notes;
+    notes = MidiTxQueue{};
+    notes.channelPriority = 0xaaaaaaaa;
+    CHECK(notes.isHighPriorityMsg((const uint8_t*)"\xB1\x01\x40", 3));
+    CHECK(notes.isHighPriorityMsg((const uint8_t*)"\xB1\x40\x40", 3));
+    CHECK(!notes.isHighPriorityMsg((const uint8_t*)"\xB1\x74\x40", 3));
+    CHECK(!notes.isHighPriorityMsg((const uint8_t*)"\xF0\x01\x02\xF7", 4));
+}
+
+TEST(descriptor_capacity_is_enforced_independently) {
+    static MidiTxQueue q;
+    q = MidiTxQueue{};
+    const uint8_t lo = 0xF0;
+    for (uint32_t i = 0; i < MidiTxQueue::kLoDescSize; ++i)
+        CHECK(q.pushTransaction(&lo, 1, i));
+    CHECK(!q.pushTransaction(&lo, 1, 100));
+    uint32_t hiDrops = 0, loDrops = 0;
+    q.takeDropStats(&hiDrops, &loDrops);
+    CHECK_EQ(loDrops, 1u);
+}

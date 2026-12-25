@@ -160,7 +160,7 @@ void MidiPorts::pumpDin() {
                                         : 0;
             const uint32_t hiRoomBound = hiRoom < uint32_t(room) ? hiRoom : uint32_t(room);
             const uint32_t loRoomBound = loRoom < uint32_t(room) ? loRoom : uint32_t(room);
-            d.pumpDin(hiRoomBound, loRoomBound, now,
+            d.pumpDin(hiRoomBound, loRoomBound, uint32_t(room), now,
                       [](uint8_t b) { Serial5.write(b); },
                       uint32_t(SERIAL5_TX_BUFFER_SIZE - 1 - room), kDinByteUs);
             for (uint32_t i = 0; i < d.lastKindCount; ++i) {
@@ -183,18 +183,24 @@ void MidiPorts::takeDinClockStats(uint32_t* lateMaxUs, uint32_t* count) {
 
 void MidiPorts::service() {
     pumpDin();
-    // USB: encode to event packets; discarded while the host is not configured.
     MidiTxQueue& u = txq_[1];
     if (!u.hiUsed() && !u.loUsed()) return;
-    bool configured = usb_configuration;
-    if (configured)
-        u.pump(MidiTxQueue::kSize + MidiTxQueue::kHiSize, micros(),
-               [this](uint8_t b) { usbEncode(b); });
-    else {
-        // Retain queued data until USB is configured; do not report it as dropped.
-        return;
+    if (!usb_configuration) return;
+    for (uint32_t batch = 0; batch < 32 && (u.hiUsed() || u.loUsed()); ++batch) {
+        uint8_t bytes[64];
+        uint32_t count = 0;
+        const uint32_t now = micros();
+        uint32_t primask;
+        __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(primask)::"memory");
+        count = u.pump(64, now, [&](uint8_t b) {
+            bytes[count] = b;
+            ++count;
+        });
+        __asm__ volatile("msr primask, %0" ::"r"(primask) : "memory");
+        if (count == 0) break;
+        for (uint32_t i = 0; i < count; ++i) usbEncode(bytes[i]);
+        usb_midi_flush_output();
     }
-    if (configured) usb_midi_flush_output();
 }
 
 uint32_t MidiPorts::receive(MidiPortId port, uint8_t* dst, uint32_t cap) {
