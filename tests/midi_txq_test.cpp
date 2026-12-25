@@ -225,3 +225,41 @@ TEST(descriptor_capacity_is_enforced_independently) {
     q.takeDropStats(&hiDrops, &loDrops);
     CHECK_EQ(loDrops, 1u);
 }
+
+TEST(realtime_consumed_descriptor_waits_for_preceding_bytes) {
+    static MidiTxQueue q;
+    q = MidiTxQueue{};
+    const uint8_t note[3] = {0x90,60,100};
+    const uint8_t clock = 0xF8;
+    CHECK(q.pushTransaction(note, sizeof(note), 100));
+    CHECK(q.pushTransaction(&clock, 1, 200));
+    CHECK_EQ(q.hiUsed(), 4u);
+    std::vector<uint8_t> out;
+    CHECK_EQ(q.pump(1, 300, [&](uint8_t b) { out.push_back(b); }), 1u);
+    CHECK(out[0] == 0xF8);
+    CHECK_EQ(q.hiUsed(), 4u);  // Clock storage waits behind Note On reclamation
+    CHECK_EQ(q.pump(3, 400, [&](uint8_t b) { out.push_back(b); }), 3u);
+    CHECK_EQ(q.hiUsed(), 0u);
+}
+
+TEST(realtime_descriptor_reclaims_across_byte_ring_wraparound) {
+    static MidiTxQueue q;
+    q = MidiTxQueue{};
+    uint8_t note[200] = {};
+    note[0] = 0x90;
+    const uint8_t clock = 0xF8;
+    CHECK(q.pushTransaction(note, sizeof(note), 100));
+    CHECK(q.pushTransaction(&clock, 1, 200));
+    std::vector<uint8_t> out;
+    CHECK_EQ(q.pump(1, 400, [&](uint8_t b) { out.push_back(b); }), 1u);
+    CHECK(out[0] == 0xF8);
+    CHECK_EQ(q.pump(200, 500, [&](uint8_t b) { out.push_back(b); }), 200u);
+    CHECK_EQ(q.hiUsed(), 0u);
+    CHECK(q.pushTransaction(note, sizeof(note), 600));
+    CHECK(q.pushTransaction(&clock, 1, 700));
+    out.clear();
+    CHECK_EQ(q.pump(1, 800, [&](uint8_t b) { out.push_back(b); }), 1u);
+    CHECK(out[0] == 0xF8);
+    CHECK_EQ(q.pump(200, 900, [&](uint8_t b) { out.push_back(b); }), 200u);
+    CHECK_EQ(q.hiUsed(), 0u);
+}

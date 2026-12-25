@@ -25,6 +25,7 @@ struct MidiTxQueue {
     struct Descriptor {
         uint32_t start;
         uint32_t len;
+        bool consumed;
     };
     uint8_t buf[kSize];
     volatile uint32_t head = 0, tail = 0;
@@ -135,6 +136,7 @@ struct MidiTxQueue {
                                 : loDesc[dh & (kLoDescSize - 1)];
         desc.start = h - n;
         desc.len = n;
+        desc.consumed = false;
         dh = dh + 1;
         return true;
     }
@@ -146,8 +148,8 @@ struct MidiTxQueue {
     void retireRealtimeDescriptors() {
         while (hiDescTail != hiDescHead) {
             Descriptor& d = hiDesc[hiDescTail & (kHiDescSize - 1)];
-            if (d.len != 0) break;
-            if (d.start == hiTail) ++hiTail;
+            if (!d.consumed) break;
+            if (d.start == hiTail) hiTail = hiTail + d.len;
             ++hiDescTail;
         }
     }
@@ -158,11 +160,11 @@ struct MidiTxQueue {
         retireRealtimeDescriptors();
         for (uint32_t i = hiDescTail; i != hiDescHead; ++i) {
             Descriptor& d = hiDesc[i & (kHiDescSize - 1)];
-            if (d.len != 1) continue;
+            if (d.consumed || d.len != 1) continue;
             const uint32_t pos = d.start;
             const uint8_t b = hiBuf[pos & (kHiSize - 1)];
             if (b < 0xF8) continue;
-            d.len = 0;
+            d.consumed = true;
             put(b);
             ++byteIndex;
             if (d.start == hiTail) ++hiTail;
@@ -247,6 +249,7 @@ struct MidiTxQueue {
                     loDescTail = loDescTail + 1;
                     hiStreak = 0;
                 }
+                retireRealtimeDescriptors();
             }
         }
         return n;
@@ -318,6 +321,7 @@ struct MidiTxQueue {
                 else loDescTail = loDescTail + 1;
                 if (activeHigh) ++hiStreak;
                 else hiStreak = 0;
+                retireRealtimeDescriptors();
             }
         }
         return n;
