@@ -28,7 +28,7 @@ TEST(push_refuses_what_does_not_fit) {
     q = MidiTxQueue{};
     static uint8_t big[MidiTxQueue::kSize];
     CHECK(q.push(big, MidiTxQueue::kSize, 0));
-    const uint8_t one = 0xF8;
+    const uint8_t one = 0xF0;
     CHECK(!q.push(&one, 1, 0));
     CHECK_EQ(q.used(), MidiTxQueue::kSize);
 }
@@ -81,4 +81,66 @@ TEST(clock_queued_after_the_pump_read_the_time_counts_as_not_late) {
     q.takeClockStats(&late, &n);
     CHECK_EQ(late, 0u);
     CHECK_EQ(n, 1u);
+}
+
+TEST(channel_priority_modes_resolve_independently) {
+    static MidiTxQueue q;
+    q = MidiTxQueue{};
+    q.globalPriority = 1;
+    q.channelPriority = (2u << 2) | (3u << 6);  // CH2=Notes & Mod, CH4=Strict FIFO
+    CHECK_EQ(q.modeForChannel(0), 0u);
+    CHECK_EQ(q.modeForChannel(1), 2u);
+    CHECK_EQ(q.modeForChannel(3), 3u);
+    CHECK_EQ(q.priorityModeForStatus(0x91), 2u);
+    CHECK_EQ(q.priorityModeForStatus(0xB2), 0u);
+    CHECK_EQ(q.priorityModeForStatus(0xE3), 3u);
+    CHECK_EQ(q.priorityModeForStatus(0xF8), 1u);
+    CHECK_EQ(q.priorityModeForStatus(0xF0), 3u);
+    CHECK(!q.push(nullptr, 0, 0));
+}
+
+TEST(transaction_queue_prefers_high_and_preserves_transaction_boundaries) {
+    static MidiTxQueue q;
+    q = MidiTxQueue{};
+    const uint8_t nrpn[12] = {0xB0,99,1, 0xB0,98,2, 0xB0,6,3, 0xB0,38,4};
+    const uint8_t sysex[5] = {0xF0,0x7D,0x01,0x02,0xF7};
+    CHECK(q.pushTransaction(nrpn, sizeof(nrpn), 0));
+    CHECK(q.pushTransaction(sysex, sizeof(sysex), 0));
+    std::vector<uint8_t> out;
+    CHECK_EQ(q.pump(12, 0, [&](uint8_t b) { out.push_back(b); }), 12u);
+    CHECK(out == std::vector<uint8_t>(nrpn, nrpn + sizeof(nrpn)));
+    out.clear();
+    CHECK_EQ(q.pump(5, 0, [&](uint8_t b) { out.push_back(b); }), 5u);
+    CHECK(out == std::vector<uint8_t>(sysex, sysex + sizeof(sysex)));
+}
+
+TEST(priority_queue_reports_tier_drops_and_starvation_fairness) {
+    static MidiTxQueue q;
+    q = MidiTxQueue{};
+    static uint8_t hi[MidiTxQueue::kHiSize];
+    static uint8_t lo[MidiTxQueue::kSize];
+    for (uint32_t i = 0; i < sizeof(hi); ++i) hi[i] = 0xF8;
+    lo[0] = 0xF0;
+    CHECK(q.pushTransaction(hi, MidiTxQueue::kHiSize, 0));
+    CHECK(!q.pushTransaction(hi, 1, 0));
+    CHECK(q.pushTransaction(lo, MidiTxQueue::kSize, 0));
+    CHECK(!q.pushTransaction(lo, 1, 0));
+    uint32_t hiDrops = 0, loDrops = 0;
+    q.takeDropStats(&hiDrops, &loDrops);
+    CHECK_EQ(hiDrops, 1u);
+    CHECK_EQ(loDrops, 1u);
+}
+
+TEST(active_transaction_is_continued_before_other_transactions) {
+    static MidiTxQueue q;
+    q = MidiTxQueue{};
+    const uint8_t sysex[48] = {0xF0};
+    uint8_t clock = 0xF8;
+    CHECK(q.pushTransaction(sysex, sizeof(sysex), 0));
+    CHECK(q.pushTransaction(&clock, 1, 10));
+    std::vector<uint8_t> out;
+    CHECK_EQ(q.pump(12, 0, [&](uint8_t b) { out.push_back(b); }), 12u);
+    CHECK_EQ(out.size(), 12u);
+    CHECK(out[0] == 0xF8);   // Sysex is low priority, clock is high
+    CHECK_EQ(q.pump(64, 0, [&](uint8_t b) { out.push_back(b); }), 37u);
 }

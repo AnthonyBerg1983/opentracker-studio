@@ -71,6 +71,11 @@ const char* const kMidiHelp[] = {
     nullptr,
     "Shifts the incoming MIDI clock by whole clock pulses (one pulse is a sixth of a step) to line the "
     "sequencer up with other gear.",
+    "ALL (Omni) applies MIDI TX priority across every MIDI channel. Select CH1-CH16 to customize priority "
+    "mode per channel.",
+    "Balanced: evenly interleave channels and message types. Clock First: favor timing-critical MIDI clock "
+    "and real-time traffic. Notes & Mod: favor notes, modulation and related control data. Strict FIFO: "
+    "send channel voice messages in receive order.",
 };
 // [I] 2.x USB (Tracker Mini manual §3 Config options, §13.10).
 const char* const kUsbHelp[] = {
@@ -110,6 +115,24 @@ int configHelpCount() {
     for (int c = 0; c < kHelpCats; ++c)
         for (int i = 0; i < kHelp[c].n; ++i) n += kHelp[c].t[i] != nullptr;
     return n;
+}
+
+const char* configHelpForValue(int cat, int opt, int value) {
+    if (cat == 2 && opt == 12) {
+        static const char* const kMidiPriorityHelp[] = {
+            "Balanced interleaves ordinary channel voice traffic evenly and avoids giving one message "
+            "type a permanent advantage.",
+            "Clock First favors MIDI clock and Real-Time traffic so timing-sensitive System Real-Time "
+            "messages reach the wire with minimal delay.",
+            "Notes & Mod favors notes, modulation and related control data while keeping other channel "
+            "traffic behind it in the low-priority tier.",
+            "Strict FIFO preserves receive order for channel voice messages and disables priority "
+            "reordering.",
+        };
+        value &= 3;
+        return kMidiPriorityHelp[value];
+    }
+    return configHelp(cat, opt);
 }
 
 }  // namespace ot

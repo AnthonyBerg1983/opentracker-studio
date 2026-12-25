@@ -23,6 +23,24 @@ TEST(brightness_duty_mapping) {
     CHECK(IDisplay::brightnessDuty(3) == 128);
 }
 
+TEST(midi_tx_priority_channel_helpers) {
+    Config c;
+    c.midiTxPrioChannel = 0;
+    c.setMidiTxPriority(2);
+    CHECK_EQ(c.midiTxPriority, 2u);
+    CHECK_EQ(c.midiTxChannelPrio, 0xaaaaaaaa);
+    c.midiTxPrioChannel = 4;
+    c.setMidiTxPriority(3);
+    CHECK_EQ(c.midiChannelPriority(4), 3u);
+    CHECK_EQ(c.midiChannelPriority(3), 2u);
+    CHECK_EQ(c.getMidiTxPriority(), 3u);
+    c.midiTxPrioChannel = 0;
+    CHECK_EQ(c.getMidiTxPriority(), 2u);
+    c.midiTxPrioChannel = 17;
+    c.sanitize();
+    CHECK_EQ(c.midiTxPrioChannel, 0u);
+}
+
 TEST(config_brightness_applies_backlight) {
     Harness h;
     App& a = *h.app;
@@ -145,6 +163,8 @@ TEST(config_menu_lists_all_options_with_defaults) {
         {"MIDI out", 3, 0, 4, 0, 0},          {"CC in", 3, 0, 4, 0, 0},
         {"CC in channel", 3, 0, 17, 0, 0},    {"Middle C", 3, 0, 4, 0, 2},
         {"Clock sync correction", 3, 0, 13, 0, 6},
+        {"MIDI TX priority ch", 3, 0, 17, 0, 0},
+        {"MIDI TX priority", 3, 0, 4, 0, 0},
     };
     const Want metro[] = {
         {"State", 3, 0, 2, 0, 0},             {"Pre roll", 3, 0, 2, 0, 0},
@@ -168,7 +188,7 @@ TEST(config_menu_lists_all_options_with_defaults) {
         int n;
     };
     const CatWant cats[] = {
-        {"Project Settings", project, 10}, {"General", general, 20}, {"MIDI", midi, 11},
+        {"Project Settings", project, 10}, {"General", general, 20}, {"MIDI", midi, 13},
         {"USB", usb, 1},                   // [I] 2.x (Tracker Mini order)
         {"Metronome", metro, 5},           {"Firmware", firmware, 4}, {"Info", info, 4},
     };
@@ -189,7 +209,7 @@ TEST(config_menu_lists_all_options_with_defaults) {
             if (w.def >= 0) CHECK_EQ(c.optionIndex(k, i), w.def);
         }
     }
-    CHECK_EQ(total, 55);   // stock 42 + 2.x Export theme, CPU meter, Synth voices, Radio stereo, Export sample rate, two stream rows, Pad layout, Note names, three Info lines, USB Storage
+    CHECK_EQ(total, 57);
     char t[48];
     c.optionText(3, 0, t, sizeof t);   // USB Storage: Off
     CHECK_STR(t, "Off");
@@ -206,12 +226,12 @@ TEST(config_menu_lists_all_options_with_defaults) {
         for (int i = 0; i < cats[k].n; ++i) {
             ConfigScreen::OptionInfo o;
             CHECK(ConfigScreen::optionInfo(k, i, &o));
-            const bool want = k <= 1 || (k == 2 && (i == 7 || i == 8 || i == 10)) || k == 3 || (k == 5 && i == 0);
+            const bool want = k <= 1 || (k == 2 && (i == 7 || i == 8 || i == 10 || i == 11 || i == 12)) || k == 3 || (k == 5 && i == 0);
             CHECK_EQ(o.help != nullptr, want);
             helps += o.help != nullptr;
         }
-    CHECK_EQ(helps, 35);   // stock 25 + 2.x Export theme, CPU meter, Synth voices, Radio stereo, Export sample rate, two stream rows, Pad layout, Note names, USB Storage
-    CHECK_EQ(configHelpCount(), 35);
+    CHECK_EQ(helps, 37);
+    CHECK_EQ(configHelpCount(), 37);
     c.optionText(5, 1, t, sizeof t);
     CHECK(std::strlen(t) > 0);
 }

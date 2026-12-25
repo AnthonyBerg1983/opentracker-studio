@@ -95,6 +95,37 @@ struct Config {
     // [I] Config > General "Note names" (ui/notes.h NoteSpelling): 0 Sharps,
     // 1 Flats, 2 Auto (from the project key). Extension record byte 33.
     uint8_t noteNames = 0;
+    // [I] Config > MIDI "MIDI TX priority": 0 Balanced, 1 Clock First,
+    // 2 Notes & Mod, 3 Strict FIFO. The channel table packs 16 two-bit values:
+    // CH1 at bits 1:0 through CH16 at bits 31:30.
+    uint8_t midiTxPriority = 0;
+    uint8_t midiTxPrioChannel = 0;  // transient: 0 ALL, 1..16 CH1..CH16
+    uint32_t midiTxChannelPrio = 0;
+
+    static uint8_t midiChannelPriority(uint32_t table, uint8_t channel) {
+        if (channel > 16) return 0;
+        return channel == 0 ? 0 : uint8_t((table >> ((channel - 1) * 2)) & 0x03u);
+    }
+    uint8_t midiChannelPriority(uint8_t channel) const {
+        return midiChannelPriority(midiTxChannelPrio, channel);
+    }
+    uint8_t getMidiTxPriority() const {
+        if (midiTxPrioChannel == 0) return uint8_t(midiTxPriority & 0x03u);
+        return midiChannelPriority(midiTxPrioChannel);
+    }
+    void setMidiTxPriority(uint8_t value) {
+        value &= 0x03u;
+        if (midiTxPrioChannel == 0) {
+            midiTxPriority = value;
+            midiTxChannelPrio = 0x55555555u * uint32_t(value);
+        } else {
+            const uint8_t channel = uint8_t(midiTxPrioChannel > 16 ? 16 : midiTxPrioChannel);
+            if (channel == 0) return;
+            const uint32_t shift = uint32_t(channel - 1) * 2;
+            midiTxChannelPrio = (midiTxChannelPrio & ~(0x03u << shift)) |
+                                (uint32_t(value) << shift);
+        }
+    }
 
     // --- the stock config image --------------------------------------------
     static constexpr uint32_t kImageSize = 0xF4;   // spec 05 §5.4 version word 0xf4
@@ -114,10 +145,10 @@ struct Config {
     // ignores it: "OTX" magic, version, payload length, payload, 8-bit sum of
     // the payload. A missing or bad record leaves the defaults.
     static constexpr uint32_t kExtOffset = kImageSize;
-    static constexpr uint8_t kExtVersion = 5;
+    static constexpr uint8_t kExtVersion = 6;
     // cpuMeter, synthVoices, streamMode, streamThreshold, radioStereo, exportRate, themeFile[21],
-    // padLayout, noteNames
-    static constexpr uint32_t kExtPayload = 6 + 21 + 2;
+    // padLayout, noteNames, midiTxPriority, midiTxChannelPrio
+    static constexpr uint32_t kExtPayload = 6 + 21 + 2 + 1 + 4;
     static constexpr uint32_t kExtSize = 5 + kExtPayload + 1;
     void toExt(uint8_t* out) const;                          // kExtSize bytes
     bool fromExt(const uint8_t* in, uint32_t len);           // false: none / bad (fields unchanged)

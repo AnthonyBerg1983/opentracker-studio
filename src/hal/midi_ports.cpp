@@ -27,6 +27,17 @@ void MidiPorts::init() {
     Serial5.begin(board::kMidiBaud, SERIAL_8N1_TXINV);
 }
 
+void MidiPorts::setTxPriorityMode(uint8_t globalMode, uint32_t channelPriority) {
+    globalMode &= 0x03u;
+    uint32_t primask;
+    __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(primask)::"memory");
+    txq_[0].globalPriority = globalMode;
+    txq_[0].channelPriority = channelPriority;
+    txq_[1].globalPriority = globalMode;
+    txq_[1].channelPriority = channelPriority;
+    __asm__ volatile("msr primask, %0" ::"r"(primask) : "memory");
+}
+
 void MidiPorts::usbEmit(uint8_t cin, uint8_t b0, uint8_t b1, uint8_t b2) {
     // cable 0
     usb_midi_write_packed(uint32_t(cin & 0x0F) | (uint32_t(b0) << 8) | (uint32_t(b1) << 16) |
@@ -104,19 +115,61 @@ bool MidiPorts::send(MidiPortId port, const uint8_t* data, uint32_t len) {
     return ok;
 }
 
+bool MidiPorts::sendTransaction(MidiPortId port, const uint8_t* data, uint32_t len) {
+    if (port != MidiPortId::kDin && port != MidiPortId::kUsb) return false;
+    if (!data || len == 0) return false;
+    if (port == MidiPortId::kUsb && !usb_configuration) return false;
+    MidiTxQueue& q = txq_[port == MidiPortId::kDin ? 0 : 1];
+    const uint32_t now = micros();
+    uint32_t primask;
+    __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(primask)::"memory");
+    const bool ok = q.pushTransaction(data, len, now);
+    if (!ok) { /* pushTransaction updates its tier drop counter */ }
+    __asm__ volatile("msr primask, %0" ::"r"(primask) : "memory");
+    return ok;
+}
+
 void MidiPorts::pumpDin() {
     // micros() re-enables IRQs (Teensy core): read the time before masking.
     const uint32_t now = micros();
     uint32_t primask;
     __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(primask)::"memory");
     MidiTxQueue& d = txq_[0];
-    if (d.tail != d.head) {
+    if (dinOutstandingAtUs_ == 0) dinOutstandingAtUs_ = now;
+    const int32_t elapsed = int32_t(now - dinOutstandingAtUs_);
+    if (elapsed > 0) {
+        const uint32_t completed = uint32_t(elapsed) / kDinByteUs;
+        for (uint32_t i = 0; i < completed && dinOutstandingTail_ != dinOutstandingHead_; ++i) {
+            const uint8_t kind = dinOutstandingKind_[dinOutstandingTail_ & (kDinOutstandingSize - 1)];
+            dinOutstandingTail_ = dinOutstandingTail_ + 1;
+            if (kind) dinOutstandingHi_--;
+            else dinOutstandingLo_--;
+        }
+        if (completed) dinOutstandingAtUs_ = dinOutstandingAtUs_ + completed * kDinByteUs;
+    }
+    if (d.hiUsed() || d.loUsed()) {
         // Only what the UART ring has room for: Serial5.write() never waits.
         // The bytes still in the ring go out first (320 us each at 31250 Bd).
         const int room = Serial5.availableForWrite();
-        if (room > 0)
-            d.pump(uint32_t(room), now, [](uint8_t b) { Serial5.write(b); },
-                   uint32_t(SERIAL5_TX_BUFFER_SIZE - 1 - room), kDinByteUs);
+        if (room > 0) {
+            const uint32_t hiRoom = dinOutstandingHi_ < kHiUartMaxAhead
+                                        ? kHiUartMaxAhead - dinOutstandingHi_
+                                        : 0;
+            const uint32_t loRoom = dinOutstandingLo_ < kLoUartMaxAhead
+                                        ? kLoUartMaxAhead - dinOutstandingLo_
+                                        : 0;
+            const uint32_t hiRoomBound = hiRoom < uint32_t(room) ? hiRoom : uint32_t(room);
+            const uint32_t loRoomBound = loRoom < uint32_t(room) ? loRoom : uint32_t(room);
+            d.pumpDin(hiRoomBound, loRoomBound, now,
+                      [](uint8_t b) { Serial5.write(b); },
+                      uint32_t(SERIAL5_TX_BUFFER_SIZE - 1 - room), kDinByteUs);
+            for (uint32_t i = 0; i < d.lastKindCount; ++i) {
+                const uint8_t kind = d.lastKinds[i];
+                dinOutstandingKind_[dinOutstandingHead_ & (kDinOutstandingSize - 1)] = kind;
+                dinOutstandingHead_ = dinOutstandingHead_ + 1;
+                if (kind) ++dinOutstandingHi_; else ++dinOutstandingLo_;
+            }
+        }
     }
     __asm__ volatile("msr primask, %0" ::"r"(primask) : "memory");
 }
@@ -132,12 +185,14 @@ void MidiPorts::service() {
     pumpDin();
     // USB: encode to event packets; discarded while the host is not configured.
     MidiTxQueue& u = txq_[1];
-    if (u.tail == u.head) return;
+    if (!u.hiUsed() && !u.loUsed()) return;
     bool configured = usb_configuration;
-    while (u.tail != u.head) {
-        uint8_t b = u.buf[u.tail & (MidiTxQueue::kSize - 1)];
-        u.tail = u.tail + 1;
-        if (configured) usbEncode(b);
+    if (configured)
+        u.pump(MidiTxQueue::kSize + MidiTxQueue::kHiSize, micros(),
+               [this](uint8_t b) { usbEncode(b); });
+    else {
+        // Retain queued data until USB is configured; do not report it as dropped.
+        return;
     }
     if (configured) usb_midi_flush_output();
 }

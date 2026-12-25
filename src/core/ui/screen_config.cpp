@@ -65,6 +65,7 @@ const char* const kLimiter[] = {"Subtle", "Extreme"};
 const char* const kSends[] = {"Pre-fader", "Post-fader"};
 const char* const kPadLayouts[] = {"Stock", "Piano"};
 const char* const kNoteNames[] = {"Sharps", "Flats", "Auto"};   // [I] ui/notes.h NoteSpelling
+const char* const kMidiTxPriority[] = {"Balanced", "Clock First", "Notes & Mod", "Strict FIFO"};  // [I]
 
 #define CF(f) uint16_t(offsetof(Config, f))
 const Opt kProject[] = {
@@ -116,6 +117,8 @@ const Opt kMidi[] = {
     {"CC in channel", kEnum, kCfg, CF(ccInChannel), 0, 17, kChannels, 0},
     {"Middle C", kEnum, kCfg, CF(middleC), 0, 4, kMiddleC, 0},
     {"Clock sync correction", kEnum, kCfg, CF(clockCorrection), 0, 13, kClockSync, 0},   // spec 15 §2.3: enum
+    {"MIDI TX priority ch", kEnum, kCfg, CF(midiTxPrioChannel), 0, 17, kChannels, 0},  // [I]
+    {"MIDI TX priority", kEnum, kCfg, CF(midiTxPriority), 0, 4, kMidiTxPriority, 0},    // [I]
 };
 // 2.x USB (Tracker Mini manual §3 Config options: USB > Storage, USB > Audio;
 // §13.10). [I] The Mini row is "Storage" with Enter; OpenTracker's row is
@@ -275,6 +278,10 @@ static uint8_t* optVar(App& a, const Opt& o) {
     return nullptr;
 }
 
+static bool isMidiTxPriorityOpt(const Opt& o) {
+    return o.store == kCfg && o.off == offsetof(Config, midiTxPriority);
+}
+
 static int optCount(const Opt& o) { return o.kind == kNum ? o.max - o.min + 1 : o.max; }
 
 static void optValueText(App& a, const Opt& o, int index, char* out, int cap) {
@@ -309,6 +316,7 @@ static void optValueText(App& a, const Opt& o, int index, char* out, int cap) {
 
 static int optIndex(App& a, const Opt& o) {
     if (o.store == kUsb) return a.usbStorageActive() ? 1 : 0;
+    if (isMidiTxPriorityOpt(o)) return a.cfg.getMidiTxPriority();
     uint8_t* v = optVar(a, o);
     if (!v) return 0;
     return clampi(int(*v) - (o.kind == kNum ? o.min : 0), 0, optCount(o) - 1);
@@ -555,7 +563,11 @@ void ConfigScreen::apply() {
     }
     uint8_t* v = optVar(a, o);
     const uint8_t was = v ? *v : 0;
-    if (v) *v = uint8_t(picker + (o.kind == kNum ? o.min : 0));
+    if (isMidiTxPriorityOpt(o)) {
+        a.cfg.setMidiTxPriority(uint8_t(picker));
+    } else if (v) {
+        *v = uint8_t(picker + (o.kind == kNum ? o.min : 0));
+    }
     if (o.store == kCfg) {
         a.markConfigDirty();
         if ((v == &a.cfg.streamMode || v == &a.cfg.streamThreshold) && *v != was) {
@@ -747,7 +759,9 @@ void ConfigScreen::draw(Gfx& g) {
         wg::panel(g, th, 401, 34, 194, 389);
         const char* title = gFwMode ? "Firmware update" : o.name;
         g.text(215, 46, kFont1, textC, title, IDisplay::kOptCenterY);
-        const char* help = gFwMode ? nullptr : configHelp(category, option);
+        const char* help = gFwMode ? nullptr :
+            (isMidiTxPriorityOpt(o) ? configHelpForValue(category, option, picker)
+                                    : configHelp(category, option));
         if (help) wg::textBox(g, th, 210, kHelpTop, 185, 413 - kHelpTop, kFont5, help, 19 - fontHeight(kFont5), textC);
         ListCtx x{&a, nullptr, gFwMode ? nullptr : &o};
         wg::ListView pv;

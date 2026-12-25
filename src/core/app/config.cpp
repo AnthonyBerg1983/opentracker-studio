@@ -46,6 +46,15 @@ void wr16(uint8_t* p, uint16_t v) {
     p[0] = uint8_t(v);
     p[1] = uint8_t(v >> 8);
 }
+uint32_t rd32(const uint8_t* p) {
+    return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
+}
+void wr32(uint8_t* p, uint32_t v) {
+    p[0] = uint8_t(v);
+    p[1] = uint8_t(v >> 8);
+    p[2] = uint8_t(v >> 16);
+    p[3] = uint8_t(v >> 24);
+}
 
 // Defaults of the bytes that are not typed fields (spec 05 §5.4 "Other
 // global config fields", spec 12 §A.2 preset defaults).
@@ -145,6 +154,8 @@ void Config::sanitize() {
     if (synthVoices < 1 || synthVoices > kMaxSynthVoices) synthVoices = kDefaultSynthVoices;
     clampField<uint8_t>(noteNames, 2, 0);
     clampField<uint8_t>(padLayout, 1, 0);
+    clampField<uint8_t>(midiTxPriority, 3, 0);
+    clampField<uint8_t>(midiTxPrioChannel, 16, 0);
     themeFile[sizeof(themeFile) - 1] = 0;
     if (themeFile[0] && !themeNameValid(themeFile)) std::memset(themeFile, 0, sizeof(themeFile));
     validateImage(image);
@@ -180,6 +191,8 @@ void Config::toExt(uint8_t* out) const {
     std::memcpy(out + 11, themeFile, sizeof(themeFile));
     out[32] = padLayout;
     out[33] = noteNames;
+    out[34] = midiTxPriority & 0x03u;
+    wr32(out + 35, midiTxChannelPrio);
     uint8_t sum = 0;
     for (uint32_t i = 0; i < kExtPayload; ++i) sum = uint8_t(sum + out[5 + i]);
     out[5 + kExtPayload] = sum;
@@ -207,6 +220,10 @@ bool Config::fromExt(const uint8_t* in, uint32_t len) {
     }
     padLayout = (n >= 28 && in[32] <= 1) ? in[32] : 0;
     noteNames = (n >= 29 && in[33] <= 2) ? in[33] : 0;
+    midiTxPriority = n >= 35 && in[34] <= 3 ? in[34] : 0;
+    midiTxChannelPrio = n >= 39 ? rd32(in + 35) : 0;
+    midiTxPrioChannel = 0;
+    midiTxPriority &= 0x03u;
     return true;
 }
 
@@ -230,6 +247,9 @@ bool Config::fromImage(const uint8_t* img) {
     c.radioStereo = radioStereo;
     c.noteNames = noteNames;
     c.padLayout = padLayout;
+    c.midiTxPriority = midiTxPriority;
+    c.midiTxChannelPrio = midiTxChannelPrio;
+    c.midiTxPrioChannel = 0;
     c.sanitize();
     *this = c;
     toImage();
@@ -251,6 +271,9 @@ bool Config::load(INvStore& nv) {
     radioStereo = d.radioStereo;
     noteNames = d.noteNames;
     padLayout = d.padLayout;
+    midiTxPriority = d.midiTxPriority;
+    midiTxChannelPrio = d.midiTxChannelPrio;
+    midiTxPrioChannel = 0;
     // The longest record that fits the store (older records are shorter;
     // fromExt reads the payload length from the record).
     for (uint32_t len = kExtSize; len >= 7; --len)
@@ -272,7 +295,8 @@ bool Config::save(INvStore& nv) {
     if (cpuMeter == d.cpuMeter && synthVoices == d.synthVoices && streamMode == d.streamMode &&
         streamThreshold == d.streamThreshold && exportRate == d.exportRate && themeFile[0] == 0 &&
         radioStereo == d.radioStereo && noteNames == d.noteNames &&
-        padLayout == d.padLayout) {
+        padLayout == d.padLayout && midiTxPriority == d.midiTxPriority &&
+        midiTxChannelPrio == d.midiTxChannelPrio) {
         Config probe;
         if (!nv.read(kExtOffset, ext, kExtSize) || !probe.fromExt(ext, kExtSize)) return true;
     }
@@ -304,6 +328,9 @@ bool Config::load(IStorage& fs) {
         radioStereo = d.radioStereo;
         noteNames = d.noteNames;
         padLayout = d.padLayout;
+        midiTxPriority = d.midiTxPriority;
+        midiTxChannelPrio = d.midiTxChannelPrio;
+        midiTxPrioChannel = 0;
         fromExt(buf + 8 + kImageSize, avail - kImageSize);
         return true;
     }
