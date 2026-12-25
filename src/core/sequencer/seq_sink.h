@@ -112,6 +112,12 @@ inline void routeMidi(IMidiPort& port, uint8_t portMask, const uint8_t* bytes, u
     if (portMask & kMidiPortB) port.send(MidiPortId::kDin, bytes, len);
 }
 
+inline void routeMidiTransaction(IMidiPort& port, uint8_t portMask,
+                                 const uint8_t* bytes, uint8_t len) {
+    if (portMask & kMidiPortA) port.sendTransaction(MidiPortId::kUsb, bytes, len);
+    if (portMask & kMidiPortB) port.sendTransaction(MidiPortId::kDin, bytes, len);
+}
+
 class ISequencerHost {
 public:
     virtual ~ISequencerHost() = default;

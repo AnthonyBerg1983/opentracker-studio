@@ -11,6 +11,7 @@ namespace hal {
 class MidiPorts final : public IMidiPort {
 public:
     void init();
+    void setTxPriorityMode(uint8_t globalMode, uint32_t channelPriority) override;
     // Main-loop drain of the TX queues (called from hal::service()).
     void service();
     // DIN only, as much as the UART ring takes (never waits). Also called at
@@ -24,7 +25,8 @@ public:
     // Safe from any context incl. the audio DMA ISR (App::preBlock -> sequencer ->
     // engine MIDI out): only copies into a queue. false + drop count on overflow.
     bool send(MidiPortId port, const uint8_t* data, uint32_t len) override;
-    uint32_t dropped() const { return dropped_; }
+    bool sendTransaction(MidiPortId port, const uint8_t* data, uint32_t len) override;
+    uint32_t dropped() const { return dropped_ + txq_[0].dropped() + txq_[1].dropped(); }
     uint32_t receive(MidiPortId port, uint8_t* dst, uint32_t cap) override;
 
 private:
@@ -43,6 +45,14 @@ private:
     MidiTxQueue txq_[2];
     static constexpr uint32_t kDinByteUs = 320;   // 10 bits at 31250 Bd
     volatile uint32_t dropped_ = 0;
+    static constexpr uint32_t kLoUartMaxAhead = 10;
+    static constexpr uint32_t kHiUartMaxAhead = 24;
+    volatile uint32_t dinOutstandingLo_ = 0;
+    volatile uint32_t dinOutstandingHi_ = 0;
+    uint32_t dinOutstandingAtUs_ = 0;
+    static constexpr uint32_t kDinOutstandingSize = 64;
+    uint8_t dinOutstandingKind_[kDinOutstandingSize] = {};
+    uint32_t dinOutstandingHead_ = 0, dinOutstandingTail_ = 0;
 
     uint8_t rxPend_[3] = {};    // bytes of a received USB packet not yet handed out
     uint8_t rxPendLen_ = 0, rxPendPos_ = 0;

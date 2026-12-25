@@ -8,6 +8,7 @@ namespace ot {
 // Help text for option `opt` of Config category `cat` (spec 15 §2 order),
 // or nullptr when stock has no help for that option.
 const char* configHelp(int cat, int opt);
+const char* configHelpForValue(int cat, int opt, int value);
 
 // Number of options with a help text (spec 15 §3.2: 25).
 int configHelpCount();

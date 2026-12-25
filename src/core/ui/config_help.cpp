@@ -71,6 +71,9 @@ const char* const kMidiHelp[] = {
     nullptr,
     "Shifts the incoming MIDI clock by whole clock pulses (one pulse is a sixth of a step) to line the "
     "sequencer up with other gear.",
+    "Balanced: evenly interleave channels and message types. Clock First: favor timing-critical MIDI clock "
+    "and real-time traffic. Notes & Mod: favor notes, modulation and related control data. Strict FIFO: "
+    "send channel voice messages in receive order.",
 };
 // [I] 2.x USB (Tracker Mini manual §3 Config options, §13.10).
 const char* const kUsbHelp[] = {
@@ -110,6 +113,24 @@ int configHelpCount() {
     for (int c = 0; c < kHelpCats; ++c)
         for (int i = 0; i < kHelp[c].n; ++i) n += kHelp[c].t[i] != nullptr;
     return n;
+}
+
+const char* configHelpForValue(int cat, int opt, int value) {
+    if (cat == 2 && opt == 11) {
+        static const char* const kMidiPriorityHelp[] = {
+            "Balanced promotes notes, polyphonic aftertouch, program change and pitch bend. Control "
+            "changes remain ordinary traffic.",
+            "Clock First prioritizes System Real-Time traffic such as MIDI Clock. It does not promote "
+            "ordinary notes or controllers.",
+            "Notes & Mod promotes notes, polyphonic and channel aftertouch, program change, pitch bend, "
+            "and CC1/CC64.",
+            "Strict FIFO disables priority promotion and preserves receive order for channel voice "
+            "messages.",
+        };
+        value &= 3;
+        return kMidiPriorityHelp[value];
+    }
+    return configHelp(cat, opt);
 }
 
 }  // namespace ot

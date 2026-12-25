@@ -394,6 +394,13 @@ enum class MidiPortId : uint8_t { kDin = 0, kUsb = 1 };
 class IMidiPort {
 public:
     virtual ~IMidiPort() = default;
+    virtual void setTxPriorityMode(uint8_t globalMode, uint32_t channelPriority) {
+        (void)globalMode;
+        (void)channelPriority;
+    }
+    virtual bool sendTransaction(MidiPortId port, const uint8_t* data, uint32_t len) {
+        return send(port, data, len);
+    }
     // Queue bytes for output. Returns false if they do not fit (nothing sent).
     virtual bool send(MidiPortId port, const uint8_t* data, uint32_t len) = 0;
     // Copy up to `cap` received bytes into dst; returns the count (0 = none).

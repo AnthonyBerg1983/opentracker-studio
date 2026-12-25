@@ -123,7 +123,7 @@ TEST(note_names_config_record) {
     CHECK_EQ(c.noteNames, 0);
     c.noteNames = kSpellAuto;   // a non-default spelling alone writes the record
     CHECK(c.save(nv));
-    CHECK_EQ(nv.mem[0xF4 + 4], 29);                  // payload length
+    CHECK_EQ(nv.mem[0xF4 + 4], 34);                  // v6 payload length
     CHECK_EQ(nv.mem[0xF4 + 5 + 28], kSpellAuto);     // payload byte 29
     Config r;
     CHECK(r.load(nv));

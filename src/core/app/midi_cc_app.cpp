@@ -138,9 +138,15 @@ bool App::sendCcSlot(uint8_t slot, uint8_t value) {
     const CcSlot& s = gCcTemplate.slots[slot];
     // Per-slot channel override: explicit 1-based channel wins over the instrument channel.
     const uint8_t txCh = (s.channel >= 1 && s.channel <= 16) ? uint8_t(s.channel - 1) : uint8_t(ch);
-    return emitCcSlot(gCcTemplate, slot, txCh, value, [&](const uint8_t* data, uint8_t len) {
-        routeMidi(*hal_.midi, mask, data, len);
+    uint8_t tx[48] = {};
+    uint8_t txLen = 0;
+    const bool ok = emitCcSlot(gCcTemplate, slot, txCh, value, [&](const uint8_t* data, uint8_t len) {
+        if (txLen + len <= sizeof(tx)) {
+            for (uint8_t i = 0; i < len; ++i) tx[txLen++] = data[i];
+        }
     });
+    if (ok && txLen) routeMidiTransaction(*hal_.midi, mask, tx, txLen);
+    return ok;
 }
 
 bool App::stepProgram(int dir) {
