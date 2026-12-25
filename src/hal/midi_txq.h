@@ -143,6 +143,45 @@ struct MidiTxQueue {
         return pushTransaction(d, n, nowUs);
     }
 
+    void retireRealtimeDescriptors() {
+        while (hiDescTail != hiDescHead) {
+            Descriptor& d = hiDesc[hiDescTail & (kHiDescSize - 1)];
+            if (d.len != 0) break;
+            if (d.start == hiTail) ++hiTail;
+            ++hiDescTail;
+        }
+    }
+
+    template <class Put>
+    bool popRealtime(Put put, uint32_t nowUs, uint32_t aheadBytes,
+                     uint32_t byteUs, uint32_t& byteIndex) {
+        retireRealtimeDescriptors();
+        for (uint32_t i = hiDescTail; i != hiDescHead; ++i) {
+            Descriptor& d = hiDesc[i & (kHiDescSize - 1)];
+            if (d.len != 1) continue;
+            const uint32_t pos = d.start;
+            const uint8_t b = hiBuf[pos & (kHiSize - 1)];
+            if (b < 0xF8) continue;
+            d.len = 0;
+            put(b);
+            ++byteIndex;
+            if (d.start == hiTail) ++hiTail;
+            if (b == 0xF8) {
+                ++clkCount;
+                if (clkPending && clkQueueHigh && clkPos == pos) {
+                    const int32_t waited = int32_t(nowUs - clkAtUs);
+                    const uint32_t late = (waited > 0 ? uint32_t(waited) : 0u) +
+                                           (aheadBytes + byteIndex - 1) * byteUs;
+                    if (late > clkLateMaxUs) clkLateMaxUs = late;
+                    clkPending = false;
+                }
+            }
+            retireRealtimeDescriptors();
+            return true;
+        }
+        return false;
+    }
+
     // Hands up to `room` bytes to put(b), oldest first. Returns the count.
     // aheadBytes: bytes already waiting in the port's own buffer, byteUs: one
     // byte's time on the wire; a clock's latency includes the bytes before it.
@@ -153,6 +192,10 @@ struct MidiTxQueue {
         lastPumpedLo = 0;
         lastKindCount = 0;
         while (n < room) {
+            if (popRealtime(put, nowUs, aheadBytes, byteUs, n)) {
+                if (lastKindCount < 64) lastKinds[lastKindCount++] = 1;
+                continue;
+            }
             if (active && activeRemaining == 0) active = false;
             if (!active) {
                 const bool hiWaiting = hiDescTail != hiDescHead;
@@ -218,6 +261,12 @@ struct MidiTxQueue {
         lastKindCount = 0;
         const uint32_t limit = hiRoom + loRoom < totalRoom ? hiRoom + loRoom : totalRoom;
         while (n < limit) {
+            if (hiRoom > 0 && popRealtime(put, nowUs, aheadBytes, byteUs, n)) {
+                --hiRoom;
+                if (lastKindCount < 64) lastKinds[lastKindCount++] = 1;
+                ++lastPumpedHi;
+                continue;
+            }
             if (active && activeRemaining == 0) active = false;
             if (!active) {
                 const bool hiWaiting = hiDescTail != hiDescHead;

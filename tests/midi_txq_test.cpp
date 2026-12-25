@@ -143,8 +143,39 @@ TEST(active_transaction_is_continued_before_other_transactions) {
     std::vector<uint8_t> out;
     CHECK_EQ(q.pump(12, 0, [&](uint8_t b) { out.push_back(b); }), 12u);
     CHECK_EQ(out.size(), 12u);
-    CHECK(out[0] == 0xF8);   // Sysex is low priority, clock is high
+    CHECK(out[0] == 0xF8);   // Clock preempts the low-priority Sysex transaction
+    CHECK_EQ(out[1], 0xF0);
     CHECK_EQ(q.pump(64, 0, [&](uint8_t b) { out.push_back(b); }), 37u);
+}
+
+TEST(system_realtime_preserves_active_nrpn_transaction) {
+    static MidiTxQueue q;
+    q = MidiTxQueue{};
+    const uint8_t nrpn[9] = {0xB0,99,1, 0xB0,98,2, 0xB0,6,3};
+    const uint8_t clock = 0xF8;
+    CHECK(q.pushTransaction(nrpn, sizeof(nrpn), 100));
+    CHECK(q.pushTransaction(&clock, 1, 200));
+    std::vector<uint8_t> out;
+    CHECK_EQ(q.pump(64, 300, [&](uint8_t b) { out.push_back(b); }), 10u);
+    CHECK_EQ(out.size(), 10u);
+    CHECK(out[0] == 0xF8);
+    for (uint32_t i = 0; i < sizeof(nrpn); ++i)
+        CHECK_EQ(out[i + 1], nrpn[i]);
+}
+
+TEST(din_pump_realtime_respects_pacing_budgets) {
+    static MidiTxQueue q;
+    q = MidiTxQueue{};
+    uint8_t sysex[48] = {0xF0};
+    const uint8_t clock = 0xF8;
+    CHECK(q.pushTransaction(sysex, sizeof(sysex), 100));
+    CHECK(q.pushTransaction(&clock, 1, 200));
+    std::vector<uint8_t> out;
+    CHECK_EQ(q.pumpDin(24, 10, 34, 300,
+                       [&](uint8_t b) { out.push_back(b); }), 11u);
+    CHECK_EQ(out.size(), 11u);
+    CHECK(out[0] == 0xF8);
+    CHECK(out[1] == 0xF0);
 }
 
 TEST(priority_classification_uses_complete_channel_messages) {
