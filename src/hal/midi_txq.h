@@ -91,15 +91,6 @@ struct MidiTxQueue {
     uint32_t clkPos = 0, clkAtUs = 0;
     bool clkPending = false;
     bool clkQueueHigh = false;
-    struct ClockRecord {
-        uint32_t pos;
-        uint32_t atUs;
-        bool high;
-        bool pending;
-    };
-    static constexpr uint32_t kClockRecordSize = 64;
-    ClockRecord clockRecords[kClockRecordSize] = {};
-    volatile uint32_t clockHead = 0, clockTail = 0;
     uint32_t clkLateMaxUs = 0, clkCount = 0;
 
     uint32_t used() const { return head - tail; }
@@ -109,6 +100,7 @@ struct MidiTxQueue {
         if (hi) { *hi = hiDropped; hiDropped = 0; }
         if (lo) { *lo = loDropped; loDropped = 0; }
     }
+    uint32_t dropped() const { return hiDropped + loDropped; }
 
     // Accept a complete transmission unit. Rejection leaves both tiers
     // unchanged and increments the tier's drop counter once.
@@ -134,15 +126,6 @@ struct MidiTxQueue {
                 clkPos = p;
                 clkQueueHigh = high;
                 clkAtUs = nowUs;
-            }
-            if (d[i] == 0xF8 && clockHead - clockTail < kClockRecordSize) {
-                ClockRecord& record =
-                    clockRecords[clockHead & (kClockRecordSize - 1)];
-                record.pos = p;
-                record.atUs = nowUs;
-                record.high = high;
-                record.pending = true;
-                clockHead = clockHead + 1;
             }
         }
         h = h + n;
@@ -208,36 +191,6 @@ struct MidiTxQueue {
                                            (aheadBytes + n - 1) * byteUs;
                     if (late > clkLateMaxUs) clkLateMaxUs = late;
                     clkPending = false;
-                }
-                for (uint32_t r = clockTail; r != clockHead; ++r) {
-                    ClockRecord& record =
-                        clockRecords[r & (kClockRecordSize - 1)];
-                    if (record.pending && record.high == activeHigh &&
-                        record.pos == activePos - 1) {
-                        record.pending = false;
-                        const int32_t waited = int32_t(nowUs - record.atUs);
-                        const uint32_t late = waited > 0 ? uint32_t(waited) : 0u;
-                        if (late > clkLateMaxUs) clkLateMaxUs = late;
-                        while (clockTail != clockHead &&
-                               !clockRecords[clockTail & (kClockRecordSize - 1)].pending)
-                            clockTail = clockTail + 1;
-                        break;
-                    }
-                }
-                for (uint32_t r = clockTail; r != clockHead; ++r) {
-                    ClockRecord& record =
-                        clockRecords[r & (kClockRecordSize - 1)];
-                    if (record.pending && record.high == activeHigh &&
-                        record.pos == activePos - 1) {
-                        record.pending = false;
-                        const int32_t waited = int32_t(nowUs - record.atUs);
-                        const uint32_t late = waited > 0 ? uint32_t(waited) : 0u;
-                        if (late > clkLateMaxUs) clkLateMaxUs = late;
-                        while (clockTail != clockHead &&
-                               !clockRecords[clockTail & (kClockRecordSize - 1)].pending)
-                            clockTail = clockTail + 1;
-                        break;
-                    }
                 }
             }
             if (activeRemaining == 0) {
