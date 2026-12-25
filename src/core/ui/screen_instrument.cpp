@@ -180,9 +180,14 @@ void page2RowText(int row, char* out, size_t cap) {
                     std::snprintf(out, cap, "%s: %d/%d", lab, idx + 1, ccSlotOptionCount(gCcTemplate, row));
                 break;
             }
-            default:
-                std::snprintf(out, cap, "%s: %d", lab, int(scaleCcSlotValue(s, v)));
+            default: {
+                int32_t disp = int32_t(scaleCcSlotValue(s, v));
+                if (s.flags & 0x02) {   // signed: bipolar display around center
+                    disp -= (int32_t(s.min) + int32_t(s.max) + 1) / 2;
+                }
+                std::snprintf(out, cap, "%s: %d", lab, int(disp));
                 break;
+            }
         }
     } else {
         out[0] = '\0';

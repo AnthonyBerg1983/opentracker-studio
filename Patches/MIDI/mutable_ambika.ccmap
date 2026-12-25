@@ -436,6 +436,7 @@ min=0
 max=127
 encoding=7bit
 checksum=none
+signed=1
 [slot.39]
 group=MOD
 label=LFO1 Sync
@@ -733,6 +734,7 @@ nrpn_lsb=34
 min=0
 max=127
 default=64
+signed=1
 [slot.66]
 group=ModMtx
 label=M2 Src
@@ -763,6 +765,7 @@ nrpn_lsb=37
 min=0
 max=127
 default=64
+signed=1
 [slot.69]
 group=ModMtx
 label=M3 Src
@@ -793,6 +796,7 @@ nrpn_lsb=40
 min=0
 max=127
 default=64
+signed=1
 [slot.72]
 group=ModMtx
 label=M4 Src
@@ -823,6 +827,7 @@ nrpn_lsb=43
 min=0
 max=127
 default=64
+signed=1
 [slot.75]
 group=ModMtx
 label=M5 Src
@@ -853,6 +858,7 @@ nrpn_lsb=46
 min=0
 max=127
 default=64
+signed=1
 [slot.78]
 group=ModMtx
 label=M6 Src
@@ -883,6 +889,7 @@ nrpn_lsb=49
 min=0
 max=127
 default=64
+signed=1
 [slot.81]
 group=ModMtx
 label=M7 Src
@@ -913,6 +920,7 @@ nrpn_lsb=52
 min=0
 max=127
 default=64
+signed=1
 [slot.84]
 group=ModMtx
 label=M8 Src
@@ -943,6 +951,7 @@ nrpn_lsb=55
 min=0
 max=127
 default=64
+signed=1
 [slot.87]
 group=ModMtx
 label=M9 Src
@@ -973,6 +982,7 @@ nrpn_lsb=58
 min=0
 max=127
 default=64
+signed=1
 [slot.90]
 group=ModMtx
 label=M10 Src
@@ -1003,6 +1013,7 @@ nrpn_lsb=61
 min=0
 max=127
 default=64
+signed=1
 [slot.93]
 group=ModMtx
 label=M11 Src
@@ -1033,6 +1044,7 @@ nrpn_lsb=64
 min=0
 max=127
 default=64
+signed=1
 [slot.96]
 group=ModMtx
 label=M12 Src
@@ -1063,6 +1075,7 @@ nrpn_lsb=67
 min=0
 max=127
 default=64
+signed=1
 [slot.99]
 group=ModMtx
 label=M13 Src
@@ -1093,6 +1106,7 @@ nrpn_lsb=70
 min=0
 max=127
 default=64
+signed=1
 [slot.102]
 group=ModMtx
 label=M14 Src

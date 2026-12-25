@@ -135,7 +135,10 @@ bool App::sendCcSlot(uint8_t slot, uint8_t value) {
     const int ch = activeMidiChannel();
     if (ch < 0 || gCcTemplate.ownerChannel != uint8_t(ch)) return false;
     const uint8_t mask = uint8_t(cfg.midiOut & 3);
-    return emitCcSlot(gCcTemplate, slot, uint8_t(ch), value, [&](const uint8_t* data, uint8_t len) {
+    const CcSlot& s = gCcTemplate.slots[slot];
+    // Per-slot channel override: explicit 1-based channel wins over the instrument channel.
+    const uint8_t txCh = (s.channel >= 1 && s.channel <= 16) ? uint8_t(s.channel - 1) : uint8_t(ch);
+    return emitCcSlot(gCcTemplate, slot, txCh, value, [&](const uint8_t* data, uint8_t len) {
         routeMidi(*hal_.midi, mask, data, len);
     });
 }
@@ -289,7 +292,8 @@ void App::tickCcRecall() {
         // One SysEx slot per tick, up to 2 native CC slots; NRPN slots cost
         // 3 packets (7-bit) or 4 packets (14-bit) toward the burst budget.
         int cost = 1;
-        if (slot.mode == CcSlotMode::Nrpn) cost = slot.nrpn14Bit ? 4 : 3;
+        if (slot.mode == CcSlotMode::Nrpn || slot.mode == CcSlotMode::Rpn)
+            cost = slot.nrpn14Bit ? 4 : 3;
         else if (slot.mode != CcSlotMode::Cc) cost = 2;
         sent += cost;
         sendCcSlot(s, gCcTemplate.values[s]);
