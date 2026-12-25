@@ -841,8 +841,9 @@ void ConfigScreen::draw(Gfx& g) {
                                     : configHelp(category, option));
         if (help) wg::textBox(g, th, 210, kHelpTop, 185, 413 - kHelpTop, kFont5, help, 19 - fontHeight(kFont5), textC);
         if (isMidiTxPriorityOpt(o))
-            g.text(215, 405, kFont1, textC, "Left/Right or F1/F2: change mode",
-                   IDisplay::kOptCenterY);
+            wg::textBox(g, th, 210, 378, 185, 40, kFont5,
+                        "Left/Right or F1/F2:\nchange mode",
+                        19 - fontHeight(kFont5), textC);
         ListCtx x{&a, nullptr, gFwMode ? nullptr : &o};
         wg::ListView pv;
         pv.x = 401;
