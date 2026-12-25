@@ -44,6 +44,7 @@ struct MidiTxQueue {
     uint32_t channelPriority = 0;
     uint32_t hiStreak = 0;
     uint32_t hiDropped = 0, loDropped = 0;
+    uint32_t hiDroppedTotal = 0, loDroppedTotal = 0;
 
     uint8_t modeForChannel(uint8_t ch) const {
         ch &= 0x0Fu;
@@ -100,7 +101,7 @@ struct MidiTxQueue {
         if (hi) { *hi = hiDropped; hiDropped = 0; }
         if (lo) { *lo = loDropped; loDropped = 0; }
     }
-    uint32_t dropped() const { return hiDropped + loDropped; }
+    uint32_t dropped() const { return hiDroppedTotal + loDroppedTotal; }
 
     // Accept a complete transmission unit. Rejection leaves both tiers
     // unchanged and increments the tier's drop counter once.
@@ -115,7 +116,8 @@ struct MidiTxQueue {
         volatile uint32_t& dt = high ? hiDescTail : loDescTail;
         const uint32_t descSize = high ? kHiDescSize : kLoDescSize;
         if (n > size - (h - t) || dh - dt >= descSize) {
-            if (high) ++hiDropped; else ++loDropped;
+            if (high) { ++hiDropped; ++hiDroppedTotal; }
+            else { ++loDropped; ++loDroppedTotal; }
             return false;
         }
         for (uint32_t i = 0; i < n; ++i) {

@@ -125,10 +125,12 @@ TEST(priority_queue_reports_tier_drops_and_starvation_fairness) {
     CHECK(!q.pushTransaction(hi, 1, 0));
     CHECK(q.pushTransaction(lo, MidiTxQueue::kSize, 0));
     CHECK(!q.pushTransaction(lo, 1, 0));
+    CHECK_EQ(q.dropped(), 2u);
     uint32_t hiDrops = 0, loDrops = 0;
     q.takeDropStats(&hiDrops, &loDrops);
     CHECK_EQ(hiDrops, 1u);
     CHECK_EQ(loDrops, 1u);
+    CHECK_EQ(q.dropped(), 2u);
 }
 
 TEST(active_transaction_is_continued_before_other_transactions) {

@@ -26,7 +26,7 @@ public:
     // engine MIDI out): only copies into a queue. false + drop count on overflow.
     bool send(MidiPortId port, const uint8_t* data, uint32_t len) override;
     bool sendTransaction(MidiPortId port, const uint8_t* data, uint32_t len) override;
-    uint32_t dropped() const { return dropped_; }
+    uint32_t dropped() const { return dropped_ + txq_[0].dropped() + txq_[1].dropped(); }
     uint32_t receive(MidiPortId port, uint8_t* dst, uint32_t cap) override;
 
 private:
