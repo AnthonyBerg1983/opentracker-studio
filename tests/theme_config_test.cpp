@@ -294,12 +294,12 @@ TEST(ext_record_v4_reads_as_no_custom_theme) {
     CHECK_EQ(c.cpuMeter, 1);
     CHECK_EQ(c.synthVoices, 5);
     CHECK_EQ(c.exportRate, 0);
-    // v5 round trip; an older build reads its six bytes only.
+    // v6 round trip; legacy builds retain their supported field prefix.
     std::snprintf(c.themeFile, sizeof c.themeFile, "My theme");
     uint8_t x[Config::kExtSize];
     c.toExt(x);
-    CHECK_EQ(x[3], 5);
-    CHECK_EQ(x[4], 29);
+    CHECK_EQ(x[3], 6);
+    CHECK_EQ(x[4], 34);
     Config d;
     CHECK(d.fromExt(x, sizeof x));
     CHECK_STR(d.themeFile, "My theme");
