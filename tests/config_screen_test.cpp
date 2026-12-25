@@ -25,28 +25,64 @@ TEST(brightness_duty_mapping) {
 
 TEST(midi_tx_priority_channel_helpers) {
     Config c;
-    c.midiTxPrioChannel = 0;
     c.setMidiTxPriority(2);
     CHECK_EQ(c.midiTxPriority, 2u);
     CHECK_EQ(c.midiTxChannelPrio, 0xaaaaaaaa);
-    c.midiTxPrioChannel = 4;
-    c.setMidiTxPriority(3);
+    const uint32_t shift = 3 * 2;
+    c.midiTxChannelPrio = (c.midiTxChannelPrio & ~(0x03u << shift)) | (3u << shift);
     CHECK_EQ(c.midiChannelPriority(4), 3u);
     CHECK_EQ(c.midiChannelPriority(3), 2u);
-    CHECK_EQ(c.getMidiTxPriority(), 3u);
-    c.midiTxPrioChannel = 0;
     CHECK_EQ(c.getMidiTxPriority(), 2u);
-    c.midiTxPrioChannel = 17;
-    c.sanitize();
-    CHECK_EQ(c.midiTxPrioChannel, 0u);
 }
 
 TEST(midi_tx_priority_live_help_updates_by_picker_value) {
-    CHECK(configHelpForValue(2, 12, 0) != nullptr);
-    CHECK(configHelpForValue(2, 12, 1) != nullptr);
-    CHECK(configHelpForValue(2, 12, 2) != nullptr);
-    CHECK(configHelpForValue(2, 12, 3) != nullptr);
-    CHECK(configHelpForValue(2, 12, 0) != configHelpForValue(2, 12, 1));
+    CHECK(configHelpForValue(2, 11, 0) != nullptr);
+    CHECK(configHelpForValue(2, 11, 1) != nullptr);
+    CHECK(configHelpForValue(2, 11, 2) != nullptr);
+    CHECK(configHelpForValue(2, 11, 3) != nullptr);
+    CHECK(configHelpForValue(2, 11, 0) != configHelpForValue(2, 11, 1));
+}
+
+TEST(unified_midi_tx_priority_closed_summary) {
+    Harness h;
+    App& a = *h.app;
+    h.tap(btn::Config);
+    ConfigScreen& c = cfgScreen(h);
+    h.tap(btn::Down);
+    h.tap(btn::Down);
+    c.option = 11;
+    char text[48];
+    c.optionText(2, 11, text, sizeof text);
+    CHECK_STR(text, "Balanced");
+    a.cfg.midiTxChannelPrio = (2u << 2) | (3u << 6);
+    c.optionText(2, 11, text, sizeof text);
+    CHECK_STR(text, "Custom (Per-Ch)");
+}
+
+TEST(unified_midi_tx_priority_apply_and_cancel) {
+    Harness h;
+    App& a = *h.app;
+    h.tap(btn::Config);
+    ConfigScreen& c = cfgScreen(h);
+    h.tap(btn::Down);
+    h.tap(btn::Down);
+    h.tap(btn::Right);
+    for (int i = 0; i < 11; ++i) h.tap(btn::Down);
+    CHECK(c.option == 11);
+    h.tap(btn::F8);
+    CHECK(c.editing);
+    h.tap(btn::F2);
+    CHECK_EQ(a.cfg.midiTxPriority, 0u);
+    h.tap(btn::F8);
+    CHECK_EQ(a.cfg.midiTxPriority, 1u);
+    CHECK_EQ(a.cfg.midiTxChannelPrio, 0x55555555u);
+
+    h.tap(btn::F8);
+    h.tap(btn::F1);
+    CHECK_EQ(a.cfg.midiTxPriority, 1u);
+    h.tap(btn::F7);
+    CHECK_EQ(a.cfg.midiTxPriority, 1u);
+    CHECK_EQ(a.cfg.midiTxChannelPrio, 0x55555555u);
 }
 
 TEST(config_brightness_applies_backlight) {
@@ -171,8 +207,7 @@ TEST(config_menu_lists_all_options_with_defaults) {
         {"MIDI out", 3, 0, 4, 0, 0},          {"CC in", 3, 0, 4, 0, 0},
         {"CC in channel", 3, 0, 17, 0, 0},    {"Middle C", 3, 0, 4, 0, 2},
         {"Clock sync correction", 3, 0, 13, 0, 6},
-        {"MIDI TX priority ch", 3, 0, 17, 0, 0},
-        {"MIDI TX priority", 3, 0, 4, 0, 0},
+        {"MIDI TX priority", 3, 0, 17, 0, 0},
     };
     const Want metro[] = {
         {"State", 3, 0, 2, 0, 0},             {"Pre roll", 3, 0, 2, 0, 0},
@@ -196,7 +231,7 @@ TEST(config_menu_lists_all_options_with_defaults) {
         int n;
     };
     const CatWant cats[] = {
-        {"Project Settings", project, 10}, {"General", general, 20}, {"MIDI", midi, 13},
+        {"Project Settings", project, 10}, {"General", general, 20}, {"MIDI", midi, 12},
         {"USB", usb, 1},                   // [I] 2.x (Tracker Mini order)
         {"Metronome", metro, 5},           {"Firmware", firmware, 4}, {"Info", info, 4},
     };
@@ -217,7 +252,7 @@ TEST(config_menu_lists_all_options_with_defaults) {
             if (w.def >= 0) CHECK_EQ(c.optionIndex(k, i), w.def);
         }
     }
-    CHECK_EQ(total, 57);
+    CHECK_EQ(total, 56);
     char t[48];
     c.optionText(3, 0, t, sizeof t);   // USB Storage: Off
     CHECK_STR(t, "Off");
@@ -234,12 +269,12 @@ TEST(config_menu_lists_all_options_with_defaults) {
         for (int i = 0; i < cats[k].n; ++i) {
             ConfigScreen::OptionInfo o;
             CHECK(ConfigScreen::optionInfo(k, i, &o));
-            const bool want = k <= 1 || (k == 2 && (i == 7 || i == 8 || i == 10 || i == 11 || i == 12)) || k == 3 || (k == 5 && i == 0);
+            const bool want = k <= 1 || (k == 2 && (i == 7 || i == 8 || i == 10 || i == 11)) || k == 3 || (k == 5 && i == 0);
             CHECK_EQ(o.help != nullptr, want);
             helps += o.help != nullptr;
         }
-    CHECK_EQ(helps, 37);
-    CHECK_EQ(configHelpCount(), 37);
+    CHECK_EQ(helps, 36);
+    CHECK_EQ(configHelpCount(), 36);
     c.optionText(5, 1, t, sizeof t);
     CHECK(std::strlen(t) > 0);
 }

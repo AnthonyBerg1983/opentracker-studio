@@ -117,8 +117,7 @@ const Opt kMidi[] = {
     {"CC in channel", kEnum, kCfg, CF(ccInChannel), 0, 17, kChannels, 0},
     {"Middle C", kEnum, kCfg, CF(middleC), 0, 4, kMiddleC, 0},
     {"Clock sync correction", kEnum, kCfg, CF(clockCorrection), 0, 13, kClockSync, 0},   // spec 15 §2.3: enum
-    {"MIDI TX priority ch", kEnum, kCfg, CF(midiTxPrioChannel), 0, 17, kChannels, 0},  // [I]
-    {"MIDI TX priority", kEnum, kCfg, CF(midiTxPriority), 0, 4, kMidiTxPriority, 0},    // [I]
+    {"MIDI TX priority", kEnum, kCfg, CF(midiTxPriority), 0, 17, nullptr, 0},              // [I]
 };
 // 2.x USB (Tracker Mini manual §3 Config options: USB > Storage, USB > Audio;
 // §13.10). [I] The Mini row is "Storage" with Enter; OpenTracker's row is
@@ -282,6 +281,37 @@ static bool isMidiTxPriorityOpt(const Opt& o) {
     return o.store == kCfg && o.off == offsetof(Config, midiTxPriority);
 }
 
+static uint8_t gMidiDraftGlobal = 0;
+static uint32_t gMidiDraftChannels = 0;
+static bool gMidiDraftActive = false;
+
+static uint8_t draftMidiChannelMode(uint8_t channel) {
+    if (channel == 0) return gMidiDraftGlobal;
+    return uint8_t((gMidiDraftChannels >> ((channel - 1) * 2)) & 0x03u);
+}
+
+static uint8_t uniformMidiChannelMode(uint32_t table) {
+    const uint8_t first = uint8_t(table & 0x03u);
+    for (uint8_t channel = 2; channel <= 16; ++channel)
+        if (uint8_t((table >> ((channel - 1) * 2)) & 0x03u) != first)
+            return 0xFF;
+    return first;
+}
+
+static void cycleMidiDraft(int row, int delta) {
+    if (row == 0) {
+        gMidiDraftGlobal = uint8_t((gMidiDraftGlobal + (delta > 0 ? 1u : 3u)) & 0x03u);
+        gMidiDraftChannels = 0x55555555u * uint32_t(gMidiDraftGlobal);
+        return;
+    }
+    const uint8_t channel = uint8_t(row - 1);
+    const uint32_t shift = uint32_t(channel) * 2;
+    const uint32_t mask = 0x03u << shift;
+    const uint8_t current = uint8_t((gMidiDraftChannels >> shift) & 0x03u);
+    const uint8_t next = uint8_t((current + (delta > 0 ? 1u : 3u)) & 0x03u);
+    gMidiDraftChannels = (gMidiDraftChannels & ~mask) | (uint32_t(next) << shift);
+}
+
 static int optCount(const Opt& o) { return o.kind == kNum ? o.max - o.min + 1 : o.max; }
 
 static void optValueText(App& a, const Opt& o, int index, char* out, int cap) {
@@ -301,6 +331,21 @@ static void optValueText(App& a, const Opt& o, int index, char* out, int cap) {
         out[0] = 0;
         return;
     }
+    if (isMidiTxPriorityOpt(o)) {
+        if (gMidiDraftActive) {
+            if (index == 0) {
+                std::snprintf(out, size_t(cap), "ALL: %s", kMidiTxPriority[gMidiDraftGlobal & 3]);
+                return;
+            }
+            std::snprintf(out, size_t(cap), "CH%d: %s", index,
+                          kMidiTxPriority[draftMidiChannelMode(uint8_t(index)) & 3]);
+            return;
+        }
+        const uint8_t uniform = uniformMidiChannelMode(a.cfg.midiTxChannelPrio);
+        if (uniform == 0xFF) std::snprintf(out, size_t(cap), "Custom (Per-Ch)");
+        else std::snprintf(out, size_t(cap), "%s", kMidiTxPriority[uniform & 3]);
+        return;
+    }
     if (o.kind == kNum) {
         std::snprintf(out, size_t(cap), "%d", index + o.min + o.displayOffset);
         return;
@@ -316,7 +361,7 @@ static void optValueText(App& a, const Opt& o, int index, char* out, int cap) {
 
 static int optIndex(App& a, const Opt& o) {
     if (o.store == kUsb) return a.usbStorageActive() ? 1 : 0;
-    if (isMidiTxPriorityOpt(o)) return a.cfg.getMidiTxPriority();
+    if (isMidiTxPriorityOpt(o)) return 0;
     uint8_t* v = optVar(a, o);
     if (!v) return 0;
     return clampi(int(*v) - (o.kind == kNum ? o.min : 0), 0, optCount(o) - 1);
@@ -325,6 +370,7 @@ static int optIndex(App& a, const Opt& o) {
 void ConfigScreen::start(int opt) {
     (void)opt;
     editing = false;
+    gMidiDraftActive = false;
     gFwMode = false;
     gThemeMode = false;
     gLicMode = false;
@@ -429,6 +475,7 @@ void ConfigScreen::moveCat(int d) {
     editing = false;
     gFwMode = false;
     gThemeMode = false;
+    gMidiDraftActive = false;
     category = clampi(category + d, 0, kCatCount - 1);
     option = 0;
 }
@@ -445,6 +492,12 @@ void ConfigScreen::enter() {
     if (o.kind == kNum || o.kind == kEnum) {
         editing = true;
         picker = optIndex(a, o);
+        if (isMidiTxPriorityOpt(o)) {
+            gMidiDraftActive = true;
+            gMidiDraftGlobal = a.cfg.midiTxPriority & 0x03u;
+            gMidiDraftChannels = a.cfg.midiTxChannelPrio;
+            picker = 0;
+        }
         if (isThemeOpt(o)) {
             // [I] 2.x: the card's theme files after the stock three (never
             // while the computer owns the card).
@@ -510,6 +563,20 @@ void ConfigScreen::enter() {
 
 void ConfigScreen::apply() {
     App& a = app_;
+    const Opt* priorityOpt = nullptr;
+    if (category >= 0 && category < kCatCount && option >= 0 &&
+        option < catCount(category))
+        priorityOpt = &kCats[category].opts[option];
+    if (priorityOpt && isMidiTxPriorityOpt(*priorityOpt)) {
+        a.cfg.midiTxPriority = gMidiDraftGlobal & 0x03u;
+        a.cfg.midiTxChannelPrio = gMidiDraftChannels;
+        gMidiDraftActive = false;
+        editing = false;
+        a.markConfigDirty();
+        a.applySequencerSettings();
+        refreshBar();
+        return;
+    }
     if (!gFwMode && kCats[category].opts[option].store == kDev) {   // /.develop HP level (RAM only)
         gHpLevel = uint8_t(clampi(picker, 0, 7));
         if (ui_.platform.setHeadphoneLevel) ui_.platform.setHeadphoneLevel(kHpValues[gHpLevel]);
@@ -563,9 +630,7 @@ void ConfigScreen::apply() {
     }
     uint8_t* v = optVar(a, o);
     const uint8_t was = v ? *v : 0;
-    if (isMidiTxPriorityOpt(o)) {
-        a.cfg.setMidiTxPriority(uint8_t(picker));
-    } else if (v) {
+    if (v) {
         *v = uint8_t(picker + (o.kind == kNum ? o.min : 0));
     }
     if (o.store == kCfg) {
@@ -621,15 +686,25 @@ void ConfigScreen::onButton(uint8_t id, uint8_t state) {
             case btn::Up: movePick(-1); break;
             case btn::F6:
             case btn::Down: movePick(1); break;
+            case btn::F1:
+            case btn::Left: {
+                const Opt& o = kCats[category].opts[option];
+                if (isMidiTxPriorityOpt(o)) cycleMidiDraft(picker, -1);
+                break;
+            }
+            case btn::F2:
+            case btn::Right: {
+                const Opt& o = kCats[category].opts[option];
+                if (isMidiTxPriorityOpt(o)) cycleMidiDraft(picker, 1);
+                break;
+            }
             case btn::F7:
-            case btn::Left:
                 editing = false;
                 gFwMode = false;
                 gThemeMode = false;
+                gMidiDraftActive = false;
                 break;
             case btn::F8: apply(); break;
-            case btn::F1:
-            case btn::F2: break;   // spec 06 §7.4: no action while the picker is open
             default: Screen::onButton(id, state); break;
         }
     } else if (focus == 0) {
@@ -760,9 +835,14 @@ void ConfigScreen::draw(Gfx& g) {
         const char* title = gFwMode ? "Firmware update" : o.name;
         g.text(215, 46, kFont1, textC, title, IDisplay::kOptCenterY);
         const char* help = gFwMode ? nullptr :
-            (isMidiTxPriorityOpt(o) ? configHelpForValue(category, option, picker)
+            (isMidiTxPriorityOpt(o) ? configHelpForValue(category, option,
+                picker == 0 ? gMidiDraftGlobal :
+                uint8_t((gMidiDraftChannels >> ((picker - 1) * 2)) & 0x03u))
                                     : configHelp(category, option));
         if (help) wg::textBox(g, th, 210, kHelpTop, 185, 413 - kHelpTop, kFont5, help, 19 - fontHeight(kFont5), textC);
+        if (isMidiTxPriorityOpt(o))
+            g.text(215, 405, kFont1, textC, "Left/Right or F1/F2: change mode",
+                   IDisplay::kOptCenterY);
         ListCtx x{&a, nullptr, gFwMode ? nullptr : &o};
         wg::ListView pv;
         pv.x = 401;

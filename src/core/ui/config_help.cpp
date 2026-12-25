@@ -71,8 +71,6 @@ const char* const kMidiHelp[] = {
     nullptr,
     "Shifts the incoming MIDI clock by whole clock pulses (one pulse is a sixth of a step) to line the "
     "sequencer up with other gear.",
-    "ALL (Omni) applies MIDI TX priority across every MIDI channel. Select CH1-CH16 to customize priority "
-    "mode per channel.",
     "Balanced: evenly interleave channels and message types. Clock First: favor timing-critical MIDI clock "
     "and real-time traffic. Notes & Mod: favor notes, modulation and related control data. Strict FIFO: "
     "send channel voice messages in receive order.",
@@ -118,7 +116,7 @@ int configHelpCount() {
 }
 
 const char* configHelpForValue(int cat, int opt, int value) {
-    if (cat == 2 && opt == 12) {
+    if (cat == 2 && opt == 11) {
         static const char* const kMidiPriorityHelp[] = {
             "Balanced promotes notes, polyphonic aftertouch, program change and pitch bend. Control "
             "changes remain ordinary traffic.",

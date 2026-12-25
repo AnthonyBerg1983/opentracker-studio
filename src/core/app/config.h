@@ -99,7 +99,6 @@ struct Config {
     // 2 Notes & Mod, 3 Strict FIFO. The channel table packs 16 two-bit values:
     // CH1 at bits 1:0 through CH16 at bits 31:30.
     uint8_t midiTxPriority = 0;
-    uint8_t midiTxPrioChannel = 0;  // transient: 0 ALL, 1..16 CH1..CH16
     uint32_t midiTxChannelPrio = 0;
 
     static uint8_t midiChannelPriority(uint32_t table, uint8_t channel) {
@@ -110,21 +109,12 @@ struct Config {
         return midiChannelPriority(midiTxChannelPrio, channel);
     }
     uint8_t getMidiTxPriority() const {
-        if (midiTxPrioChannel == 0) return uint8_t(midiTxPriority & 0x03u);
-        return midiChannelPriority(midiTxPrioChannel);
+        return uint8_t(midiTxPriority & 0x03u);
     }
     void setMidiTxPriority(uint8_t value) {
         value &= 0x03u;
-        if (midiTxPrioChannel == 0) {
-            midiTxPriority = value;
-            midiTxChannelPrio = 0x55555555u * uint32_t(value);
-        } else {
-            const uint8_t channel = uint8_t(midiTxPrioChannel > 16 ? 16 : midiTxPrioChannel);
-            if (channel == 0) return;
-            const uint32_t shift = uint32_t(channel - 1) * 2;
-            midiTxChannelPrio = (midiTxChannelPrio & ~(0x03u << shift)) |
-                                (uint32_t(value) << shift);
-        }
+        midiTxPriority = value;
+        midiTxChannelPrio = 0x55555555u * uint32_t(value);
     }
 
     // --- the stock config image --------------------------------------------

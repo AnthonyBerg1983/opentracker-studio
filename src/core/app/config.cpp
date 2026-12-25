@@ -155,7 +155,6 @@ void Config::sanitize() {
     clampField<uint8_t>(noteNames, 2, 0);
     clampField<uint8_t>(padLayout, 1, 0);
     clampField<uint8_t>(midiTxPriority, 3, 0);
-    clampField<uint8_t>(midiTxPrioChannel, 16, 0);
     themeFile[sizeof(themeFile) - 1] = 0;
     if (themeFile[0] && !themeNameValid(themeFile)) std::memset(themeFile, 0, sizeof(themeFile));
     validateImage(image);
@@ -222,7 +221,6 @@ bool Config::fromExt(const uint8_t* in, uint32_t len) {
     noteNames = (n >= 29 && in[33] <= 2) ? in[33] : 0;
     midiTxPriority = n >= 35 && in[34] <= 3 ? in[34] : 0;
     midiTxChannelPrio = n >= 39 ? rd32(in + 35) : 0;
-    midiTxPrioChannel = 0;
     midiTxPriority &= 0x03u;
     return true;
 }
@@ -249,7 +247,6 @@ bool Config::fromImage(const uint8_t* img) {
     c.padLayout = padLayout;
     c.midiTxPriority = midiTxPriority;
     c.midiTxChannelPrio = midiTxChannelPrio;
-    c.midiTxPrioChannel = 0;
     c.sanitize();
     *this = c;
     toImage();
@@ -273,7 +270,6 @@ bool Config::load(INvStore& nv) {
     padLayout = d.padLayout;
     midiTxPriority = d.midiTxPriority;
     midiTxChannelPrio = d.midiTxChannelPrio;
-    midiTxPrioChannel = 0;
     // The longest record that fits the store (older records are shorter;
     // fromExt reads the payload length from the record).
     for (uint32_t len = kExtSize; len >= 7; --len)
@@ -330,7 +326,6 @@ bool Config::load(IStorage& fs) {
         padLayout = d.padLayout;
         midiTxPriority = d.midiTxPriority;
         midiTxChannelPrio = d.midiTxChannelPrio;
-        midiTxPrioChannel = 0;
         fromExt(buf + 8 + kImageSize, avail - kImageSize);
         return true;
     }
