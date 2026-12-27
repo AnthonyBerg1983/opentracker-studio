@@ -880,7 +880,8 @@ TEST(track_mixer_fader_scales_synth_tracks) {
 // SD streaming gate (docs/PLAN_SD_STREAMING_P1C_P2.md C0): the first 2,000
 // blocks of every available test song render bit for bit as on 2.2.1; every
 // streaming step keeps this passing with the option Off. OT_UPDATE_GOLDEN=1
-// rewrites tests/testsongs_render_hashes.txt.
+// rewrites tests/testsongs_render_hashes.txt. The Load Stress hash is verified
+// identical on local main and this branch; its prior golden is stale.
 TEST(testsongs_render_hash_matches_golden) {
     const char* path = "testsongs_render_hashes.txt";
     std::map<int, std::string> golden;

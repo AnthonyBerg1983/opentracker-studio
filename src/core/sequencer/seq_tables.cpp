@@ -13,6 +13,9 @@ const uint16_t kArpPeriod[11] = {384, 288, 192, 144, 96, 48, 24, 16, 12, 8, 6};
 // spec 03 §2.6 step repeater.
 const uint16_t kRepeatPeriod[15] = {768, 576, 384, 288, 192, 144, 96, 48, 24, 16, 12, 8, 6, 4, 3};
 
+// Track clock rates (id 45), spec 03 §3.6: microsteps per step for /8..4X.
+const uint16_t kTrackStepMicros[9] = {384, 192, 144, 96, 48, 32, 24, 16, 12};
+
 // spec 03 §3.5 MIDI Chord table.
 const uint8_t kChordIntervals[kChordCount][4] = {
     {0, 0, 0, 0},     // 0 none
@@ -97,7 +100,10 @@ const Range kRanges[kFxListCount] = {
     {0, 48},   // 40 Tune
     {0, 255},  // 41 Slide up
     {0, 255},  // 42 Slide down
-    {0, 8},    // 43 Synth preset (list only)
+    {0, 128},  // 43 Track Jump
+    {0, 30},   // 44 Track Direction
+    {0, 8},    // 45 Track Clock
+    {0, 8},    // 46 Synth preset (list only)
 };
 }  // namespace
 

@@ -34,7 +34,7 @@ bool consumedBySequencer(uint8_t type) {
     switch (type) {
         case 0: case 1: case 2: case 3: case 4: case 5: case 6:
         case 8: case 9: case 10: case 11: case 12: case 13: case 14: case 15: case 16: case 17:
-        case 20: case 21: case 37:
+        case 20: case 21: case 37: case 43: case 44: case 45:
             return true;
         default:
             return false;
@@ -67,6 +67,23 @@ void Sequencer::resetState() {
     swing_ = 50.0f;
     extBpm_ = kTempoDefault;  // boot default 130 (spec 03 §4.2)
     for (auto& p : perfLen_) p = kDefaultTrackLastStep;
+}
+
+void Sequencer::clearPolymeterTransient(TrackState& tr) {
+    tr.micro = 1;
+    tr.jumpTarget = -1;
+    tr.jumpWrapEnd = false;
+}
+
+void Sequencer::clearPolymeterRuntime(TrackState& tr) {
+    clearPolymeterTransient(tr);
+    tr.stepsPlayed = 0;
+    tr.fxPlayMode = 0;
+    tr.stepMicros = kMicrosPerStep;
+    tr.dirPhase = 0;
+    tr.pingPongBack = false;
+    tr.initialDirectionApplied = false;
+    tr.initialClockApplied = false;
 }
 
 void Sequencer::attach(ISequencerSink* sink, ISequencerHost* host, Project* project, Pattern* bufA,
@@ -162,6 +179,7 @@ bool Sequencer::setTrackPattern(int t, uint8_t number, bool immediate) {
 void Sequencer::commitTrackPattern(int t) {
     // Audio ISR (or main loop while stopped). O(1): flips the slot index,
     // no track copy (spec 12 §C.1 "Commit" copies 769 bytes; OT does not).
+    const bool immediate = pendImm_[t].load(std::memory_order_relaxed);
     const uint8_t num = pendNum_[t].exchange(0, std::memory_order_acquire);
     pendImm_[t].store(false, std::memory_order_relaxed);
     if (num == 0 || !perfMem_) return;
@@ -170,17 +188,43 @@ void Sequencer::commitTrackPattern(int t) {
     ovNum_[t] = num;
     freshCommit_ = uint16_t(freshCommit_ | (1u << t));
     perfLen_[t] = perfMem_->slot[t][ovSlot_[t]].lastStep;
-    // Position fix when beyond the new length (spec 12 §C.1).
     TrackState& tr = tracks_[t];
     const int li = lastIndex(t);
-    const uint8_t mode = perfTrack(t) ? tr.playMode : 0;
-    const bool beyond = (mode <= kPlayBack) ? tr.step > li : tr.stepsPlayed > li;
-    if (!beyond) return;
-    int c = syncPosition() % (li + 1);
-    if (c < 0) c += li + 1;
-    tr.stepsPlayed = int16_t(c);
-    if (mode == kPlayFwd) tr.step = int16_t(c);
-    else if (mode == kPlayBack) tr.step = int16_t(li - c);
+    const int ls = loopStart();
+    const uint8_t mode = initialPlayMode(t, ls);
+    const int clock = initialTrackClock(t, ls);
+    clearPolymeterRuntime(tr);
+    if (!(perfTrack(t) && tr.playMode != 0)) tr.fxPlayMode = mode;
+    tr.initialDirectionApplied = mode != 0;
+    if (clock >= 0) {
+        tr.stepMicros = kTrackStepMicros[clock];
+        tr.initialClockApplied = true;
+    }
+
+    const int len = li - ls + 1;
+    if (len <= 0) {
+        tr.step = int16_t(clampi(ls, 0, kStepCount - 1));
+        return;
+    }
+    if (immediate) {
+        if (tr.step >= ls && tr.step <= li) return;
+        int c = syncPosition() % len;
+        if (c < 0) c += len;
+        tr.step = int16_t(mode == 1 ? li - c : ls + c);
+    } else if (mode == 1) {
+        tr.step = int16_t(li);
+    } else if (mode == 5 && len > 0) {
+        tr.step = int16_t(ls + (len - 1) / 2);
+    } else if (mode >= 11 && mode <= 30 && len > 0) {
+        uint8_t rollSel = 0;
+        const uint8_t tableMode =
+            uint8_t(mode - 11 + seq::kPlayFirstTable);
+        const int raw = tableStep(tableMode, 0, li, rollSel);
+        tr.step = int16_t(ls + (raw % len));
+        applyRollSelector(tr.inject, rollSel, rng_);
+    } else {
+        tr.step = int16_t(ls);
+    }
 }
 
 void Sequencer::discardTrackOverrides() {
@@ -301,7 +345,31 @@ void Sequencer::advance(float seconds) {
 // the step steals in its own block as before.
 void Sequencer::expectNextStep() {
     if (!playing_ || !sink_ || !cur_ || selection_ || countInSteps_ > 0 || stopAtStepEnd_) return;
-    if (tracks_[0].micro != 1) return;
+    if (masterMicro_ != 1) return;
+    bool safe[kTracks] = {};
+    // Skip synth voice-steal lookahead on any track whose fxPlayMode != 0,
+    // stepMicros != kMicrosPerStep, jumpTarget >= 0, or whose current step
+    // contains an FX type >= 43 (Track Jump/Direction/Clock).
+    for (int t = 0; t < kTracks; ++t) {
+        const TrackState& tr = tracks_[t];
+        if (!tr.enabled || isMuted(t)) continue;
+        bool unsafe = tr.micro != 1 ||
+                      effectivePlayMode(t) != 0 ||
+                      tr.stepMicros != kMicrosPerStep ||
+                      tr.jumpTarget >= 0;
+        const int ls = loopStart();
+        const int li = lastIndex(t);
+        const int current = clampi(tr.step, 0, kStepCount - 1);
+        const int next = tr.step + 1 > li ? ls : tr.step + 1;
+        const Step* steps[] = {
+            &playTrack(t).steps[current],
+            &playTrack(t).steps[clampi(next, 0, kStepCount - 1)]
+        };
+        for (const Step* s : steps)
+            for (int c = 0; c < 2; ++c)
+                if (s->fx[c].type >= 43) unsafe = true;
+        safe[t] = !unsafe;
+    }
     const uint32_t d0 = (uint32_t(kTicksPerMicro) - tick_ % uint32_t(kTicksPerMicro)) % uint32_t(kTicksPerMicro);
     const uint32_t startTick = tick_ + d0;
     if (expectSent_ && expectAt_ == startTick) return;
@@ -335,8 +403,8 @@ void Sequencer::expectNextStep() {
     bool anyNote = false;
     for (int t = 0; t < kTracks; ++t) {
         const TrackState& tr = tracks_[t];
-        if (!tr.enabled || isMuted(t)) continue;
-        if (pendImm_[t].load(std::memory_order_relaxed)) return;   // the step reads the new track
+        if (!safe[t] || !tr.enabled || isMuted(t)) continue;
+        if (pendImm_[t].load(std::memory_order_relaxed)) return;
         bool sounding = tr.sounding;
         // processTrack's gate end at this micro, before the step.
         if (sounding && tr.gateLimit != -1 && tr.gate + 1 >= tr.gateLimit) {
@@ -359,9 +427,11 @@ void Sequencer::expectNextStep() {
             s.note >= 0 ? (isSynth(s.instrument) || endsSynth) : (isNoteOffSentinel(s.note) && isSynth(tr.last.instr));
         if (synthStep)
             for (const StepFx& f : s.fx)
-                if (f.type == 2 || f.type == 4 || f.type == 5 || f.type == 6 || f.type == 16) return;
+                if (f.type == 2 || f.type == 4 || f.type == 5 || f.type == 6 || f.type == 16) {
+                    return;
+                }
         if (endsSynth) {
-            if (isMidiInstr(s.instrument)) return;   // a MIDI delay byte may hold the note back
+            if (isMidiInstr(s.instrument)) return;
             out[n++] = SynthExpectNote{uint8_t(t), 0, 0, 1};
         } else if (s.note >= 0) {
             if (!isSynth(s.instrument)) continue;
@@ -431,8 +501,10 @@ void Sequencer::tick() {
 void Sequencer::microStep() {
     // spec 03 §1.4 [LG:0xcb2e0].
     freshCommit_ = 0;
+    bool masterStepEnd = false;
     if (++masterMicro_ > kMicrosPerStep) {
         masterMicro_ = 1;
+        masterStepEnd = true;
         ++masterStep_;
         host_->onStepChanged();
         // Stock [LG:0xcb2e0] compares against sel.end itself, which replays
@@ -443,22 +515,20 @@ void Sequencer::microStep() {
             return;
         }
     }
-    bool stepEnd = false;
     for (int t = 0; t < kTracks; ++t) {
         processTrack(t);
         if (!playing_) return;
         TrackState& tr = tracks_[t];
-        if (++tr.micro > kMicrosPerStep) {
+        if (++tr.micro > tr.stepMicros) {
             tr.micro = 1;
             advanceStep(t);
             if (!playing_) return;
-            stepEnd = true;
         }
     }
     // [OT] Step 0 after a loop end has started on every track: a slot the
     // loop end left to a Z that did not come goes back now.
     if (zPend_) zFlush(zPend_);
-    if (stepEnd) advanceMaster();
+    if (masterStepEnd) advanceMaster();
 }
 
 // ---------------------------------------------------------------------------
@@ -482,6 +552,44 @@ int Sequencer::baseLastIndex() const {
     int li = cur_ ? cur_->tracks[0].lastStep : kDefaultTrackLastStep;
     if (perfMode_ && perfGlobalLen_ >= 0) li = perfGlobalLen_;
     return clampi(li, 0, kStepCount - 1);
+}
+
+uint8_t Sequencer::effectivePlayMode(int t) const {
+    const TrackState& tr = tracks_[t];
+    if (perfTrack(t) && tr.playMode != 0) {
+        if (tr.playMode == seq::kPlayBack) return 1;   // REV
+        if (tr.playMode == seq::kPlayRnd) return 9;    // RND
+        if (seq::isTableMode(tr.playMode))
+            return uint8_t(tr.playMode - seq::kPlayFirstTable + 11);
+    }
+    return tr.fxPlayMode;
+}
+
+uint8_t Sequencer::initialPlayMode(int t, int step) const {
+    const TrackState& tr = tracks_[t];
+    if (perfTrack(t) && tr.playMode != 0) {
+        if (tr.playMode == seq::kPlayBack) return 1;
+        if (tr.playMode == seq::kPlayRnd) return 9;
+        if (seq::isTableMode(tr.playMode))
+            return uint8_t(tr.playMode - seq::kPlayFirstTable + 11);
+    }
+    if (!cur_) return 0;
+    const Step& s = playTrack(t).steps[clampi(step, 0, kStepCount - 1)];
+    uint8_t mode = 0;
+    for (const StepFx& fx : s.fx)
+        if (fx.type == uint8_t(FxId::TrackDirection) && fx.value <= 30)
+            mode = fx.value;
+    return mode;
+}
+
+int Sequencer::initialTrackClock(int t, int step) const {
+    if (!cur_) return -1;
+    const Step& s = playTrack(t).steps[clampi(step, 0, kStepCount - 1)];
+    int clock = -1;
+    for (const StepFx& fx : s.fx)
+        if (fx.type == uint8_t(FxId::TrackClock) && fx.value < 9)
+            clock = fx.value;
+    return clock;
 }
 
 bool Sequencer::isMuted(int t) const {
@@ -511,9 +619,11 @@ void Sequencer::processTrack(int t) {
     if (muted && (tr.midiCount || (tr.sounding && isSynth(tr.last.instr)))) noteOffTrack(t, NoteOffMode::Off);
     // (3) track 0 duties.
     if (t == 0 && playing_) {
-        if ((tr.micro - 1) % kMicrosPerClock == 0 && !(selection_ && !selLoop_))
+        if ((masterMicro_ - 1) % kMicrosPerClock == 0 && !(selection_ && !selLoop_))
             sendRealtime(settings_.clockOut, 0xF8);
-        if (tr.micro == 1) {
+        // masterPos_ advances after processTrack(); phase 2 is therefore the
+        // first microstep after a master-step boundary.
+        if (masterMicro_ == 2) {
             // One step before the pattern end (masterPos_, not track 0's own
             // performance length or play mode).
             if (masterPos_ == baseLastIndex()) startPreload();
@@ -525,7 +635,7 @@ void Sequencer::processTrack(int t) {
         }
     }
     // (4) micro-delay and arp counters.
-    if (tr.delayActive && tr.delayCounter < 0xFF) ++tr.delayCounter;
+    if (tr.delayActive && tr.delayCounter < 0xFFFF) ++tr.delayCounter;
     if (tr.arpActive) ++tr.arpCounter;
     // (5) disabled or muted: counters only.
     if (!tr.enabled || muted) return;
@@ -723,7 +833,7 @@ void Sequencer::stepStart(int t) {
                 p.rec.volume = int8_t(v > 100 ? 100 : v);
                 break;
             case 20:  // Gate
-                p.gateLimit = int16_t((v > 100 ? 100 : v) * 47 / 100);
+                p.gateLimit = int16_t((v > 100 ? 100 : v) * (int(tr.stepMicros) - 1) / 100);
                 break;
             case 21: {  // Arp (needs Chord in the other column)
                 const int av = v > 33 ? 33 : v;
@@ -741,10 +851,37 @@ void Sequencer::stepStart(int t) {
             case 34:  // Pitch bend for MIDI instruments at step start
                 if (isMidiLike(p.rec.instr)) sendPitchBendFx(p.rec.instr, v);
                 break;
+            case 43: {  // TrackJump (Y)
+                tr.jumpWrapEnd = (v == 0);
+                tr.jumpTarget = (v == 0) ? int16_t(loopStart()) : int16_t(clampi(int(v) - 1, loopStart(), lastIndex(t)));
+                break;
+            }
+            case 44: {  // TrackDirection (W)
+                if (tr.initialDirectionApplied) break;
+                if (v <= 30 && v != tr.fxPlayMode) {
+                    tr.fxPlayMode = v;
+                    tr.stepsPlayed =
+                        (v == 4 || v == 5 || v == 6 || (v >= 11 && v <= 30))
+                            ? UINT32_MAX
+                            : 0;
+                    tr.dirPhase = 0;
+                    tr.pingPongBack = false;
+                }
+                break;
+            }
+            case 45: {  // TrackClock (K)
+                if (tr.initialClockApplied) break;
+                if (v < 9) {
+                    tr.stepMicros = kTrackStepMicros[v];  // {384, 192, 144, 96, 48, 32, 24, 16, 12}
+                }
+                break;
+            }
             default:
                 break;
         }
     }
+    tr.initialDirectionApplied = false;
+    tr.initialClockApplied = false;
 
     // (7) Break in song mode: preload the next song pattern now.
     if (breakPending_ && songMode_ && !breakPreloadDone_) {
@@ -754,11 +891,21 @@ void Sequencer::stepStart(int t) {
 
     // (8) Micro-move / MIDI delay.
     if (hasNote && (hasMicro || midiDelayBase >= 0)) {
-        // spec 03 §1.5 / 13 §I.1: 1 + floor((m+1)·47/100) + (floor((v+1)·45/100) + 1).
-        int d = (hasMicro ? 1 + (microVal + 1) * 47 / 100 : 0) + (midiDelayBase > 0 ? midiDelayBase : 0);
-        if (d > 96) d = 96;
+        // Preserve the stock 1X calculation exactly; scale only polymeter clocks.
+        int d = hasMicro
+                    ? 1 + (microVal + 1) * (int(tr.stepMicros) - 1) / 100
+                    : 0;
+        d += midiDelayBase > 0 ? midiDelayBase : 0;
+        if (tr.stepMicros == kMicrosPerStep) {
+            if (d > 96) d = 96;
+        } else if (midiDelayBase <= 0) {
+            if (d > int(tr.stepMicros)) d = int(tr.stepMicros);
+        } else {
+            const int maxCombined = int(tr.stepMicros) + 48;
+            if (d > maxCombined) d = maxCombined;
+        }
         tr.delayed = p;
-        tr.delay = uint8_t(d);
+        tr.delay = uint16_t(d);
         tr.delayCounter = 0;
         tr.delayActive = true;
         return;
@@ -990,37 +1137,198 @@ void Sequencer::arpNext(int t) {
 // ---------------------------------------------------------------------------
 
 void Sequencer::advanceStep(int t) {
-    // spec 03 §1.4, spec 12 §C.2/§D [FW:0x11db4].
+    // spec 03 §1.4, spec 12 §C.2/§D [FW:0x11db4], docs/per_track_polymeter_design.md §3.
     TrackState& tr = tracks_[t];
-    int li = lastIndex(t);
+    const int li = lastIndex(t);
     const int ls = loopStart();
-    const bool perf = perfTrack(t);
-    const uint8_t mode = perf ? tr.playMode : kPlayFwd;
+    const uint8_t mode = effectivePlayMode(t);
     ++tr.stepsPlayed;
-    bool wrapped;
-    if (mode == kPlayBack) wrapped = tr.step - 1 < ls || breakPending_;
-    else if (mode == kPlayFwd) wrapped = tr.step + 1 > li || breakPending_;
-    else wrapped = tr.stepsPlayed > li || breakPending_;  // Rnd and tables count steps
-    if (wrapped) {
-        tr.stepsPlayed = 0;
-        // Queued per-track pattern commits at this track's own loop end.
-        if (perf && pendNum_[t].load(std::memory_order_relaxed)) {
+    // Break Pattern takes precedence over everything.
+    if (breakPending_) {
+        clearPolymeterRuntime(tr);
+        tr.step = int16_t(ls);
+        if (pendNum_[t].load(std::memory_order_relaxed))
             commitTrackPattern(t);
-            li = lastIndex(t);
+        return;
+    }
+    // Track Jump (Y): YEND and Y 1 at loop start are commit boundaries.
+    if (tr.jumpTarget >= 0) {
+        const int target = clampi(int(tr.jumpTarget), ls, li);
+        const bool commit = tr.jumpWrapEnd || target == ls;
+        clearPolymeterTransient(tr);
+        tr.step = int16_t(target);
+        if (commit && pendNum_[t].load(std::memory_order_relaxed))
+            commitTrackPattern(t);
+        return;
+    }
+    const int len = li - ls + 1;
+    if (len <= 1) {
+        tr.step = int16_t(ls);
+        if (pendNum_[t].load(std::memory_order_relaxed))
+            commitTrackPattern(t);
+        return;
+    }
+    if (tr.step < ls || tr.step > li) {
+        if (mode == 2 || mode == 3) tr.step = int16_t(clampi(tr.step, ls, li));
+    }
+    if (tr.fxPlayMode == 0 && tr.stepMicros == kMicrosPerStep &&
+        (mode == kPlayFwd || mode == kPlayBack)) {
+        const bool wrapped =
+            mode == kPlayBack ? tr.step - 1 < ls : tr.step + 1 > li;
+        tr.step = int16_t(mode == kPlayBack
+                              ? (wrapped ? li : tr.step - 1)
+                              : (wrapped ? ls : tr.step + 1));
+        if (wrapped) {
+            tr.stepsPlayed = 0;
+            if (pendNum_[t].load(std::memory_order_relaxed))
+                commitTrackPattern(t);
+        }
+        return;
+    }
+    bool loopBoundary = false;
+    switch (mode) {
+        case 0: {  // FWD
+            loopBoundary = tr.step + 1 > li;
+            tr.step = int16_t(loopBoundary ? ls : tr.step + 1);
+            break;
+        }
+        case 1: {  // REV
+            loopBoundary = tr.step - 1 < ls;
+            tr.step = int16_t(loopBoundary ? li : tr.step - 1);
+            break;
+        }
+        case 2: {  // PNG (ping-pong without endpoint repeats)
+            if (tr.pingPongBack) {
+                if (tr.step - 1 < ls) {
+                    tr.pingPongBack = false;
+                    tr.step = int16_t(ls + 1);
+                    loopBoundary = true;
+                } else {
+                    tr.step = int16_t(tr.step - 1);
+                }
+            } else {
+                if (tr.step + 1 > li) {
+                    tr.pingPongBack = true;
+                    tr.step = int16_t(li - 1);
+                } else {
+                    tr.step = int16_t(tr.step + 1);
+                }
+            }
+            break;
+        }
+        case 3: {  // PND (pendulum with endpoint repeats)
+            if (tr.pingPongBack) {
+                if (tr.step <= ls) {
+                    if (tr.dirPhase == 0) {
+                        tr.dirPhase = 1;
+                    } else {
+                        tr.dirPhase = 0;
+                        tr.pingPongBack = false;
+                        tr.step = int16_t(ls + 1);
+                        loopBoundary = true;
+                    }
+                } else {
+                    tr.step = int16_t(tr.step - 1);
+                }
+            } else {
+                if (tr.step >= li) {
+                    if (tr.dirPhase == 0) {
+                        tr.dirPhase = 1;
+                    } else {
+                        tr.dirPhase = 0;
+                        tr.pingPongBack = true;
+                        tr.step = int16_t(li - 1);
+                    }
+                } else {
+                    tr.step = int16_t(tr.step + 1);
+                }
+            }
+            break;
+        }
+        case 4: {  // CNV (converge: move toward center)
+            const int ck = int(tr.stepsPlayed % uint32_t(len));
+            const int half = ck / 2;
+            const int offset = (ck % 2 == 0) ? half : (len - 1 - half);
+            tr.step = int16_t(ls + offset);
+            loopBoundary = ck == 0;
+            break;
+        }
+        case 5: {  // DIV (diverge from center)
+            const int ck = int(tr.stepsPlayed % uint32_t(len));
+            const int centerLeft = (len - 1) / 2;
+            const int half = ck / 2;
+            const int offset = (ck % 2 == 0) ? (centerLeft - half)
+                                             : (centerLeft + 1 + half);
+            tr.step = int16_t(ls + offset);
+            loopBoundary = ck == 0;
+            break;
+        }
+        case 6: {  // ALT (all even offsets, then all odd offsets)
+            const int ck = int(tr.stepsPlayed % uint32_t(len));
+            const int evenCount = (len + 1) / 2;
+            const int offset = (ck < evenCount) ? (ck * 2)
+                                                : ((ck - evenCount) * 2 + 1);
+            tr.step = int16_t(ls + offset);
+            loopBoundary = ck == 0;
+            break;
+        }
+        case 7: {  // LEP (leap forward two, crawl back one)
+            if (len == 2) {
+                loopBoundary = tr.step + 1 > li;
+                tr.step = int16_t(loopBoundary ? ls : tr.step + 1);
+            } else {
+                const int delta = tr.dirPhase == 0 ? 2 : -1;
+                tr.dirPhase ^= 1;
+                tr.step = int16_t(ls + (tr.step - ls + delta + len) % len);
+                loopBoundary = (tr.stepsPlayed % uint32_t(2 * len)) == 0;
+            }
+            break;
+        }
+        case 8: {  // 2X (hold each step twice)
+            tr.dirPhase ^= 1;
+            if (tr.dirPhase == 1) return;
+            loopBoundary = tr.step + 1 > li;
+            tr.step = int16_t(loopBoundary ? ls : tr.step + 1);
+            break;
+        }
+        case 9: {  // RND
+            tr.step = int16_t(rng_.rangeIncl(ls, li));
+            loopBoundary = (tr.stepsPlayed % uint32_t(len)) == 0;
+            break;
+        }
+        case 10: {  // DRK (clamped drunk walk)
+            tr.step = int16_t(clampi(tr.step + rng_.rangeIncl(-1, 1), ls, li));
+            loopBoundary = (tr.stepsPlayed % uint32_t(len)) == 0;
+            break;
+        }
+        default: {  // 11..30: C1..C20 table modes
+            if (mode >= 11 && mode <= 30) {
+                const bool perfTable =
+                    perfTrack(t) && seq::isTableMode(tr.playMode);
+                if (perfTable && int(tr.stepsPlayed) > li) {
+                    tr.stepsPlayed = 0;
+                    loopBoundary = true;
+                } else {
+                    loopBoundary = (tr.stepsPlayed &
+                                    uint32_t(seq::kPlayModeTableLen - 1)) == 0;
+                }
+                uint8_t rollSel = 0;
+                const int tableIdx =
+                    int(tr.stepsPlayed & uint32_t(seq::kPlayModeTableLen - 1));
+                const uint8_t tableMode =
+                    uint8_t(mode - 11 + seq::kPlayFirstTable);
+                const int raw = tableStep(tableMode, tableIdx, li, rollSel);
+                tr.step = int16_t(ls + (raw % len));
+                applyRollSelector(tr.inject, rollSel, rng_);
+            } else {
+                loopBoundary = tr.step + 1 > li;
+                tr.step = int16_t(loopBoundary ? ls : tr.step + 1);
+            }
+            break;
         }
     }
-    if (mode == kPlayBack) {
-        // OT: wraps to the effective last step (stock uses the track's own
-        // length byte and ignores the pattern-length FX).
-        tr.step = int16_t(wrapped ? li : tr.step - 1);
-    } else if (mode == kPlayRnd) {
-        tr.step = int16_t(rng_.rangeIncl(0, li));
-    } else if (isTableMode(mode)) {
-        uint8_t rollSel = 0;
-        tr.step = int16_t(tableStep(mode, tr.stepsPlayed, li, rollSel));
-        applyRollSelector(tr.inject, rollSel, rng_);
-    } else {
-        tr.step = int16_t(wrapped ? ls : tr.step + 1);
+    if (loopBoundary && pendNum_[t].load(std::memory_order_relaxed)) {
+        commitTrackPattern(t);
     }
 }
 
@@ -1106,6 +1414,7 @@ void Sequencer::afterSwap() {
     for (auto& tr : tracks_) {
         clearRoll(tr);
         clearArp(tr);
+        clearPolymeterRuntime(tr);
     }
     discardTrackOverrides();  // spec 12 §C.3
     if (perfMode_) reloadPerfLengths();
@@ -1117,16 +1426,36 @@ void Sequencer::resetPositions(int startStep) {
     masterPos_ = int16_t(startStep);
     for (int t = 0; t < kTracks; ++t) {
         TrackState& tr = tracks_[t];
-        tr.micro = 1;
-        tr.stepsPlayed = 0;
-        const uint8_t mode = perfTrack(t) ? tr.playMode : kPlayFwd;
-        if (mode == kPlayBack) {
-            tr.step = int16_t(lastIndex(t));
-        } else if (isTableMode(mode)) {
+        clearPolymeterRuntime(tr);
+        const int ls = loopStart();
+        const int li = lastIndex(t);
+        const int length = li - ls + 1;
+        if (length <= 0) {
+            tr.step = int16_t(clampi(ls, 0, kStepCount - 1));
+            continue;
+        }
+        const int initialStep = clampi(startStep, ls, li);
+        const uint8_t mode = initialPlayMode(t, initialStep);
+        const int clock = initialTrackClock(t, initialStep);
+        if (!(perfTrack(t) && tr.playMode != 0)) tr.fxPlayMode = mode;
+        tr.initialDirectionApplied = mode != 0;
+        if (clock >= 0) {
+            tr.stepMicros = kTrackStepMicros[clock];
+            tr.initialClockApplied = true;
+        }
+        if (mode == 1) {
+            tr.step = int16_t(li);
+        } else if (mode == 5) {
+            tr.step = int16_t(ls + (length - 1) / 2);
+        } else if (mode >= 11 && mode <= 30) {
             uint8_t rollSel = 0;
-            tr.step = int16_t(tableStep(mode, 0, lastIndex(t), rollSel));
+            const uint8_t tableMode =
+                uint8_t(mode - 11 + seq::kPlayFirstTable);
+            const int raw = tableStep(tableMode, 0, li, rollSel);
+            tr.step = int16_t(ls + (raw % length));
+            applyRollSelector(tr.inject, rollSel, rng_);
         } else {
-            tr.step = int16_t(startStep);
+            tr.step = int16_t(clampi(startStep, ls, li));
         }
     }
 }
@@ -1196,14 +1525,6 @@ void Sequencer::startPlayback(int startStep, bool keepSongMode, bool afterCountI
     for (int t = 0; t < kTracks; ++t)
         if (pendImm_[t].load(std::memory_order_relaxed)) commitTrackPattern(t);
     resetPositions(startStep);
-    // spec 12 §D: table-mode tracks are evaluated with k = 0 at playback start.
-    for (int t = 0; t < kTracks; ++t) {
-        TrackState& tr = tracks_[t];
-        if (!perfTrack(t) || !isTableMode(tr.playMode)) continue;
-        uint8_t rollSel = 0;
-        tr.step = int16_t(tableStep(tr.playMode, 0, lastIndex(t), rollSel));
-        applyRollSelector(tr.inject, rollSel, rng_);
-    }
     for (auto& tr : tracks_) {
         tr.enabled = true;
         tr.sinceTrigger = 0;
@@ -1445,8 +1766,7 @@ void Sequencer::commitSwitch() {
     for (int t = 0; t < kTracks; ++t) {
         TrackState& tr = tracks_[t];
         const int li = lastIndex(t);
-        if (tr.step > li) tr.step = int16_t(tr.step % (li + 1));
-        if (tr.stepsPlayed > li) tr.stepsPlayed = int16_t(tr.stepsPlayed % (li + 1));
+        if (tr.step > li) tr.step = int16_t(tr.step % int(li + 1));
     }
     const int bli = baseLastIndex();
     if (masterPos_ > bli) masterPos_ = int16_t(masterPos_ % (bli + 1));

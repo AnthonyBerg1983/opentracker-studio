@@ -33,6 +33,9 @@ extern const uint16_t kArpPeriod[11];
 // Performance step repeater, spec 03 §2.6 (index 0..14).
 extern const uint16_t kRepeatPeriod[15];
 
+// Track clock rates (id 45), spec 03 §3.6: microsteps per step for /8..4X.
+extern const uint16_t kTrackStepMicros[9];  // {384, 192, 144, 96, 48, 32, 24, 16, 12}
+
 // MIDI Chord (id 14) interval sets, spec 03 §3.5 table. Up to 4 intervals,
 // count in kChordSize. Value 0 = none.
 constexpr int kChordCount = 30;
