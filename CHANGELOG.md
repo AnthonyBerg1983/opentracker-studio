@@ -2,7 +2,7 @@
 
 All notable changes to **OpenTracker Studio** are documented in this file.
 
-## [Unreleased]
+## - 2026-12-27
 
 ### Per-Track Polymetric & Generative Sequencer (`Y`, `W`, `K`)
 
