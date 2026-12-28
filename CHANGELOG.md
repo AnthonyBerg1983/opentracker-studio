@@ -4,6 +4,18 @@ All notable changes to **OpenTracker Studio** are documented in this file.
 
 ## [Unreleased]
 
+### Per-Track Polymetric & Generative Sequencer (`Y`, `W`, `K`)
+
+### Added
+- **`Y` — Track Jump / Per-Track Last Step (`YEND`, `Y 1`–`Y128`):**
+  - Wrap any track back to step 1 (or selection start) early (`YEND`) for true polymeters, or jump to any 1-based step (`Y 1`–`Y128`), with queued per-track pattern commits on `YEND` / `Y 1` loop boundaries.
+- **`W` — Track Direction (`WFWD`–`WC20`):**
+  - 31 per-track playback modes: Forward (`WFWD`), Reverse (`WREV`), Pendulum (`WPNG` / `WPND`), Converge (`WCNV`), Diverge (`WDIV`), Alternating (`WALT`), Leapfrog (`WLEP`), Step Hold (`W 2X`), Pure Random (`WRND`), Drunk Walk (`WDRK`), and all 20 non-linear step tables (`WC 1`–`WC20`).
+- **`K` — Track Clock Rate (`K/ 8`–`K 4X`):**
+  - 9 per-track clock dividers and multipliers (`/ 8`, `/ 4`, `/ 3`, `/ 2`, `1X`, `3/2`, `2X`, `3X`, `4X`) with automatic proportional scaling for `Gate Length` (`G`) and `Micro-Move` (`m`), while keeping Song-mode pattern boundaries and `0xF8` MIDI Clock locked to project tempo.
+- **User Manual & Feature Documentation:**
+  - Added [`docs/MANUAL.md`](docs/MANUAL.md), [`docs/polymeter_sequencer.md`](docs/polymeter_sequencer.md), and [`docs/low_jitter_midi_tx.md`](docs/low_jitter_midi_tx.md).
+
 ---
 
 ## - 2026-12-25
