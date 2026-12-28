@@ -252,10 +252,16 @@ TEST(preset_value_step_and_pad_stay_0_to_8) {
     CHECK(isZ(fxAt(p, 3, 2), 1));
 }
 
-TEST(step_fx_type_reaches_preset_after_break_and_wraps_to_none) {
+TEST(step_fx_type_traverses_track_fx_before_preset_and_wraps_to_none) {
     Pattern p;
     const SelRect r = rect(0, 0, 0, 0);
     pops::writeFxType(p, r, 2, uint8_t(FxId::BreakPattern));
+    pops::stepFxType(p, r, 2, 1);
+    CHECK_EQ(int(fxAt(p, 2).type), int(uint8_t(FxId::TrackJump)));
+    pops::stepFxType(p, r, 2, 1);
+    CHECK_EQ(int(fxAt(p, 2).type), int(uint8_t(FxId::TrackDirection)));
+    pops::stepFxType(p, r, 2, 1);
+    CHECK_EQ(int(fxAt(p, 2).type), int(uint8_t(FxId::TrackClock)));
     pops::stepFxType(p, r, 2, 1);
     CHECK(isZ(fxAt(p, 2), 0));
     CHECK_EQ(pops::fxOrderIndex(kFxSynthPreset), kFxListCount - 1);
@@ -264,7 +270,7 @@ TEST(step_fx_type_reaches_preset_after_break_and_wraps_to_none) {
     CHECK(!isPresetCmd(fxAt(p, 2).type, fxAt(p, 2).value));
     pops::writeFxType(p, r, 2, kFxSynthPreset);
     pops::stepFxType(p, r, 2, -1);
-    CHECK_EQ(int(fxAt(p, 2).type), int(uint8_t(FxId::BreakPattern)));
+    CHECK_EQ(int(fxAt(p, 2).type), int(uint8_t(FxId::TrackClock)));
 }
 
 TEST(clear_cols_zeroes_preset_cmd_in_every_mode) {

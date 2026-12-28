@@ -237,9 +237,11 @@ private:
         bool enabled = true;     // selection play
         bool recEnabled = true;
         bool sounding = false;
-        uint8_t micro = 1;       // 1..48
+        // widened counters
+        uint16_t micro = 1;            // 1..384 (widened from uint8_t for /3, /4, /8 dividers)
+        uint16_t stepMicros = 48;      // effective microsteps per step (default 48 = 1X)
         int16_t step = 0;
-        int16_t stepsPlayed = 0;
+        uint32_t stepsPlayed = 0;      // widened from int16_t to prevent overflow
         uint16_t sinceTrigger = 0;
         int16_t gate = 0;
         int16_t gateLimit = -1;
@@ -262,8 +264,8 @@ private:
         uint8_t arpCol = 0;
         // micro delay
         bool delayActive = false;
-        uint8_t delay = 0;
-        uint8_t delayCounter = 0;
+        uint16_t delay = 0;
+        uint16_t delayCounter = 0;
         Pending delayed;
         // MIDI notes currently held by this track
         uint8_t midiCh = 0;
@@ -276,6 +278,17 @@ private:
         bool transposeOn = false;
         int8_t transpose = 0;
         StepFx inject;
+        // Track Jump (Y): target step after current one and whether it was YEND.
+        int16_t jumpTarget = -1;
+        bool jumpWrapEnd = false;
+        bool initialDirectionApplied = false;
+        bool initialClockApplied = false;
+        // Track FX play mode (per-step override of global play mode)
+        uint8_t fxPlayMode = 0;
+        // Pendulum state: direction flag (PNG/PND modes)
+        bool pingPongBack = false;
+        // Pendulum/LEP phase: endpoint repeat state / LEP toggle
+        uint8_t dirPhase = 0;
         // live input
         bool liveHeld = false;
         uint8_t liveNote = 0;
@@ -331,6 +344,8 @@ private:
     void releaseAllNotes();
     void clearRoll(TrackState& tr) { tr.rollActive = false; tr.rollThisStep = false; }
     void clearArp(TrackState& tr) { tr.arpActive = false; }
+    void clearPolymeterTransient(TrackState& tr);
+    void clearPolymeterRuntime(TrackState& tr);
     void rollRetrigger(int t);
     void arpNext(int t);
     int rollVolume(const TrackState& tr) const;
@@ -340,6 +355,11 @@ private:
     // Last step index of the pattern itself (no per-track length): drives masterPos_.
     int baseLastIndex() const;
     void advanceMaster();
+    // Normalizes Performance playMode (0..22) and pattern fxPlayMode (0..30) into
+    // unified 0..30 direction IDs (1=REV, 9=RND, 11..30=C1..C20).
+    uint8_t effectivePlayMode(int t) const;
+    uint8_t initialPlayMode(int t, int step) const;
+    int initialTrackClock(int t, int step) const;
     // Track data the sequencer plays: the override slot or the current pattern.
     const Track& playTrack(int t) const {
         return (ovActive_[t] && perfMem_) ? perfMem_->slot[t][ovSlot_[t]] : cur_->tracks[t];

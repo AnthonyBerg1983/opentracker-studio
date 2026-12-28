@@ -6,6 +6,7 @@
 #include "model/instrument.h"
 #include "model/pattern.h"
 #include "model/project.h"
+#include "ui/fx_text.h"
 
 using namespace ot;
 
@@ -28,7 +29,7 @@ TEST(constants) {
 }
 
 TEST(fx_table) {
-    CHECK_EQ(kFxCount, 43);
+    CHECK_EQ(kFxCount, 46);
     CHECK_STR(fxInfo(FxId::None).name, "None");
     CHECK_STR(fxInfo(FxId::Tempo).name, "Tempo");
     CHECK_EQ(fxInfo(FxId::Tempo).minValue, 4);
@@ -44,8 +45,11 @@ TEST(fx_table) {
     CHECK_EQ(fxInfo(FxId::Volume).symbol, 'V');
     CHECK_STR(fxInfo(uint8_t(200)).name, "None");
     CHECK(fxIdValid(42));
-    CHECK(!fxIdValid(43));
-    // Menu order is a permutation of 0..42.
+    CHECK(fxIdValid(43));
+    CHECK(fxIdValid(45));
+    CHECK(!fxIdValid(46));
+    // Menu order is a permutation of 0..46 (kFxListCount == 47, kFxCount == 46, ids 43..45 are TrackJump/TrackDirection/TrackClock).
+    // Loop over kFxCount (46): indices 0..45. Index 46 (kFxSynthPreset) is checked in TEST(preset_cmd_helpers).
     bool seen[kFxCount] = {};
     for (int i = 0; i < kFxCount; ++i) {
         CHECK(kFxMenuOrder[i] < kFxCount);
@@ -53,7 +57,22 @@ TEST(fx_table) {
     }
     for (bool s : seen) CHECK(s);
     CHECK_EQ(kFxMenuOrder[2], 18);
+    // 43, 44, 45 (TrackJump, TrackDirection, TrackClock) were inserted after BreakPattern (13) at indices 43..45,
+    // so kFxMenuOrder[42] == 13 (BreakPattern) is preserved.
     CHECK_EQ(kFxMenuOrder[42], 13);
+    CHECK_EQ(kFxMenuOrder[43], 43);
+    CHECK_EQ(kFxMenuOrder[44], 44);
+    CHECK_EQ(kFxMenuOrder[45], 45);
+}
+
+TEST(track_fx_invalid_value_text_is_initialized) {
+    char out[5] = {};
+    fxValueText(uint8_t(FxId::TrackDirection), 31, out);
+    CHECK_STR(out, "---");
+    fxValueText(uint8_t(FxId::TrackClock), 9, out);
+    CHECK_STR(out, "---");
+    fxValueText(uint8_t(FxId::TrackClock), 255, out);
+    CHECK_STR(out, "---");
 }
 
 TEST(step_clear_keeps_values) {
@@ -180,7 +199,9 @@ TEST(preset_cmd_helpers) {
     CHECK_EQ(kFxListCount, kFxCount + 1);
     CHECK_EQ(int(fxInfo(kFxSynthPreset).symbol), int('Z'));
     CHECK_EQ(int(kFxMenuOrder[kFxListCount - 1]), int(kFxSynthPreset));
-    CHECK_EQ(int(kFxMenuOrder[kFxCount - 1]), int(uint8_t(FxId::BreakPattern)));   // stock list unchanged
+    // kFxMenuOrder[kFxCount - 1] is index 45 (since kFxCount == 46), which is TrackClock.
+    // The stock list unchanged: kFxMenuOrder[42] == 13 (BreakPattern).
+    CHECK_EQ(int(kFxMenuOrder[kFxCount - 1]), int(uint8_t(FxId::TrackClock)));
     for (int n = 0; n <= kSynthPresetCount; ++n) {
         const uint8_t v = uint8_t(kFxPresetCmdBase + n);
         CHECK(isPresetCmd(0, v));

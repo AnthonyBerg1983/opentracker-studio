@@ -245,8 +245,8 @@ TEST(playmode_tables_match_spec) {
     CHECK_STR(seq::playModeLabel(22), "C20");
 }
 
-// Drive the sequencer in every table mode and check the step order on track 2
-// for L = 127 (straight table) and L = 11 (k wraps at L, stepByte mod L+1).
+// Drive the sequencer in every table mode and check the stock short-track
+// counter restart.
 TEST(playmode_table_step_order) {
     for (int lastStep : {127, 11}) {
         for (int mode = 3; mode <= 22; ++mode) {
@@ -263,7 +263,8 @@ TEST(playmode_table_step_order) {
             r.steps(2, n);
             const auto st = specSteps(mode - 2);
             std::vector<int> want;
-            for (size_t i = 0; i < n; ++i) want.push_back((st[i % size_t(len)] - 1) % len);
+            for (size_t i = 0; i < n; ++i)
+                want.push_back((st[i % size_t(len)] - 1) % len);
             const bool ok = eq(r.sink.notes[2], want);
             if (!ok) std::printf("       mode %d L %d\n", mode, lastStep);
             CHECK(ok);

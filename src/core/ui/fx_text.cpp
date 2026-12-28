@@ -80,7 +80,10 @@ const char* const kDescription[kFxListCount] = {
     "Transposes the note in semitones.",   // 40 Tune
     "Slides the pitch up by value/16 semitones over one step (16 = 1 semitone), then holds.",   // 41 Slide Up (manual p.178)
     "Slides the pitch down by value/16 semitones over one step (16 = 1 semitone), then holds.",   // 42 Slide Down (manual p.179)
-    "Switches the synth slot to preset 1-8 for every track that plays it, until another Z, Stop or an edit of the slot's patch. 0 = the slot's own patch.",   // 43 Synth Preset
+    "Jumps this track to step 1-128 after this step, or wraps back to step 1 when set to END (0).",   // 43 Track Jump
+    "Sets this track's playback direction (FWD, REV, PNG, PND, CNV, DIV, ALT, LEP, 2X, RND, DRK, or C1-C20) until changed or Stop.",   // 44 Track Direction
+    "Scales this track's step clock rate (/8 to 4X) relative to project tempo until changed or Stop.",   // 45 Track Clock
+    "Switches the synth slot to preset 1-8 for every track that plays it, until another Z, Stop or an edit of the slot's patch. 0 = the slot's own patch.",   // 46 Synth Preset
 };
 }  // namespace
 
@@ -154,6 +157,23 @@ void fxValueText(uint8_t type, uint8_t v, char out[5]) {
         case FxId::FinetuneLfo:
         case FxId::FilterLfo:
         case FxId::PositionLfo: std::snprintf(out, n, "%s", kLfoRate[v > 28 ? 28 : v]); return;
+        case FxId::TrackJump: std::snprintf(out, n, v == 0 ? "END" : "%3u", unsigned(v)); return;
+        case FxId::TrackDirection: {
+            static const char* const kDirection[11] = {
+                "FWD", "REV", "PNG", "PND", "CNV", "DIV", "ALT", "LEP", " 2X", "RND", "DRK"
+            };
+            if (v < 11) std::snprintf(out, n, "%s", kDirection[v]);
+            else if (v <= 30) std::snprintf(out, n, "C%2u", unsigned(v - 10));
+            else std::snprintf(out, n, "---");
+            return;
+        }
+        case FxId::TrackClock: {
+            static const char* const kClock[9] = {
+                "/ 8", "/ 4", "/ 3", "/ 2", " 1X", "3/2", " 2X", " 3X", " 4X"
+            };
+            std::snprintf(out, n, "%s", v < 9 ? kClock[v] : "---");
+            return;
+        }
         default: break;
     }
     std::snprintf(out, n, "%u", unsigned(v));

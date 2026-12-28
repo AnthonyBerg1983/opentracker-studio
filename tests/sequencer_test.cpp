@@ -2167,7 +2167,7 @@ TEST(synth_expect_skips_uncertain_steps) {
         r.blocks(int(8 * 15.0 / 92.0 / kBlockS));
         bool step4 = false;
         for (const Ev& e : r.sink.of(Ev::SynthExpect))
-            if (e.a == 52 || e.a == 64) step4 = true;   // step 4's notes
+            if (e.a == 52 || e.a == 64) step4 = true;
         CHECK(!step4);
         CHECK(!r.sink.of(Ev::SynthExpect).empty());   // the other steps still are
     }
@@ -2214,6 +2214,15 @@ TEST(synth_expect_skips_uncertain_steps) {
         for (const Ev& e : r.sink.of(Ev::SynthExpect)) CHECK(e.a != 51 && e.a != 52);
         CHECK(!r.sink.of(Ev::SynthExpect).empty());
     }
+    {
+        Rig r(92.0f);
+        synthSteps(r);
+        r.fxB(0, 1, 45, 8);
+        r.seq.play(0);
+        r.blocks(int(3 * 15.0 / 92.0 / kBlockS));
+        for (const Ev& e : r.sink.of(Ev::SynthExpect, 0)) CHECK(e.a != 49);
+        CHECK(!r.sink.of(Ev::SynthExpect, 1).empty());
+    }
     {   // External clock: never.
         Rig r(92.0f);
         synthSteps(r);
@@ -2224,8 +2233,54 @@ TEST(synth_expect_skips_uncertain_steps) {
             r.block();
         }
         CHECK(!r.sink.of(Ev::SynthOn).empty());
-        CHECK(r.sink.of(Ev::SynthExpect).empty());
+        CHECK(r.sink.of(Ev::SynthExpect, 0).empty());
+        CHECK(r.sink.of(Ev::SynthExpect, 1).empty());
     }
+}
+
+TEST(synth_expect_skips_only_performance_track) {
+    Rig r(92.0f);
+    synthSteps(r);
+    r.seq.setPerformanceMode(true);
+    r.seq.setPerfPlayMode(0, seq::kPlayBack);
+    r.seq.play(0);
+    r.blocks(int(3 * 15.0 / 92.0 / kBlockS));
+    CHECK(r.sink.of(Ev::SynthExpect, 0).empty());
+    CHECK(!r.sink.of(Ev::SynthExpect, 1).empty());
+}
+
+TEST(synth_expect_skips_next_step_with_polymeter_fx) {
+    Rig r(92.0f);
+    synthSteps(r);
+    r.fxB(1, 4, 45, 8);
+    r.seq.play(0);
+    r.blocks(int(8 * 15.0 / 92.0 / kBlockS));
+    bool track0Expected = false;
+    for (const Ev& e : r.sink.of(Ev::SynthExpect)) {
+        if (e.track == 0) track0Expected = true;
+        if (e.track == 1) CHECK(e.a != 64);
+    }
+    CHECK(track0Expected);
+}
+
+TEST(synth_expect_uses_master_phase_with_track0_slow_clock) {
+    Rig r(92.0f);
+    synthSteps(r);
+    r.fxB(0, 0, 45, 0);
+    r.seq.play(0);
+    r.blocks(int(8 * 15.0 / 92.0 / kBlockS));
+    CHECK(!r.sink.of(Ev::SynthExpect, 1).empty());
+}
+
+TEST(synth_expect_presets_from_unsafe_track_cancel_shared_lookahead) {
+    Rig r(92.0f);
+    synthSteps(r);
+    r.fxB(1, 4, 45, 8);
+    zA(r, 1, 4, 2);
+    r.seq.play(0);
+    r.blocks(int(8 * 15.0 / 92.0 / kBlockS));
+    for (const Ev& e : r.sink.of(Ev::SynthExpect))
+        CHECK(e.a != 52 && e.a != 64);
 }
 
 // A note-off step of a sounding synth track is announced as a release, and so
@@ -2243,5 +2298,948 @@ TEST(synth_expect_carries_note_offs) {
             if (e.c == 1) off = true;
         CHECK(off);
         CHECK(!r.sink.of(Ev::SynthOff, 1).empty());
+    }
+}
+
+// --- per-track polymeter (docs/per_track_polymeter_design.md §3) ------------
+
+namespace {
+// A 4-step pattern with a note on every step of track 0.
+void fourStepNotes(Rig& r) {
+    for (int s = 0; s < 4; ++s) r.setNote(0, s, 60 + s);
+}
+std::vector<int> recordTrackSteps(Rig& r, int track, int count, int maxBlocks = 200000) {
+    std::vector<int> out;
+    int prevMicro = 0;
+    for (int i = 0; i < maxBlocks && int(out.size()) < count; ++i) {
+        r.block();
+        const int m = r.seq.microStep(track);
+        if (m == 1 && prevMicro != 1) out.push_back(r.seq.step(track));
+        prevMicro = m;
+    }
+    return out;
+}
+void runTrackAdvances(Rig& r, int track, int count, int maxBlocks = 200000) {
+    int advances = 0;
+    int prevMicro = r.seq.microStep(track);
+    for (int i = 0; i < maxBlocks && advances < count; ++i) {
+        r.block();
+        const int m = r.seq.microStep(track);
+        if (m == 1 && prevMicro != 1) ++advances;
+        prevMicro = m;
+    }
+    CHECK_EQ(advances, count);
+}
+uint8_t songTestTrack0Rate = 4;
+uint8_t commitTestMode = 5;
+void fillSongTestPattern(uint8_t, Pattern& p) {
+    for (auto& track : p.tracks) track.lastStep = 3;
+    p.tracks[0].steps[0].fx[0] = {45, songTestTrack0Rate};
+}
+void fillCommitTestPattern(uint8_t num, Pattern& p) {
+    if (num != 2) return;
+    p.tracks[0].lastStep = 3;
+    p.tracks[0].steps[0].fx[0] = {
+        uint8_t(FxId::TrackDirection), commitTestMode
+    };
+}
+std::vector<std::pair<int, int>> recordTrackStepBlocks(
+    Rig& r, int track, int count, int maxBlocks = 200000) {
+    std::vector<std::pair<int, int>> out;
+    int prevMicro = 0;
+    for (int i = 0; i < maxBlocks && int(out.size()) < count; ++i) {
+        r.block();
+        const int m = r.seq.microStep(track);
+        if (m == 1 && prevMicro != 1) out.emplace_back(r.seq.step(track), i);
+        prevMicro = m;
+    }
+    return out;
+}
+// Run `n` blocks and return the last step(0) seen.
+int runNB(Rig& r, int n) {
+    int last = -1;
+    for (int i = 0; i < n; ++i) {
+        r.block();
+        last = r.seq.step(0);
+    }
+    return last;
+}
+}  // namespace
+
+// YEND (value 0) wraps back to loop start.
+TEST(polymeter_yend_wraps_to_loop_start) {
+    Rig r(2.0f);
+    fourStepNotes(r);
+    r.seq.currentPattern()->tracks[0].lastStep = 3;  // 4 steps, ls=0 li=3
+    r.fxB(0, 3, 43, 0);   // Y END on step 3
+    r.seq.play(0);
+    CHECK(recordTrackSteps(r, 0, 8) ==
+          std::vector<int>({0, 1, 2, 3, 0, 1, 2, 3}));
+}
+
+TEST(polymeter_yend_commits_queued_track_pattern) {
+    Rig r(2.0f);
+    std::unique_ptr<PerfPatternMemory> mem(new PerfPatternMemory);
+    r.seq.setPerfPatternMemory(mem.get());
+    fourStepNotes(r);
+    r.seq.currentPattern()->tracks[0].lastStep = 3;
+    r.fxB(0, 3, 43, 0);
+    CHECK(r.seq.setTrackPattern(0, 2, false));
+    CHECK_EQ(r.seq.trackPattern(0), 0);
+    r.seq.play(0);
+    CHECK(recordTrackSteps(r, 0, 5) ==
+          std::vector<int>({0, 1, 2, 3, 0}));
+    CHECK_EQ(r.seq.trackPattern(0), 2);
+}
+
+TEST(polymeter_y_jump_queued_pattern_commit_rules) {
+    {
+        Rig r(2.0f);
+        std::unique_ptr<PerfPatternMemory> mem(new PerfPatternMemory);
+        r.seq.setPerfPatternMemory(mem.get());
+        fourStepNotes(r);
+        r.seq.currentPattern()->tracks[0].lastStep = 3;
+        r.fxB(0, 2, 43, 2);
+        CHECK(r.seq.setTrackPattern(0, 2, false));
+        r.seq.play(0);
+        CHECK(recordTrackSteps(r, 0, 5) ==
+              std::vector<int>({0, 1, 2, 1, 2}));
+        CHECK_EQ(r.seq.trackPattern(0), 0);
+    }
+    {
+        Rig r(2.0f);
+        std::unique_ptr<PerfPatternMemory> mem(new PerfPatternMemory);
+        r.seq.setPerfPatternMemory(mem.get());
+        fourStepNotes(r);
+        r.seq.currentPattern()->tracks[0].lastStep = 3;
+        r.fxB(0, 2, 43, 1);
+        CHECK(r.seq.setTrackPattern(0, 2, false));
+        r.seq.play(0);
+        CHECK(recordTrackSteps(r, 0, 4) ==
+              std::vector<int>({0, 1, 2, 0}));
+        CHECK_EQ(r.seq.trackPattern(0), 2);
+    }
+    for (int jump : {0, 1}) {
+        Rig r(2.0f);
+        std::unique_ptr<PerfPatternMemory> mem(new PerfPatternMemory);
+        r.seq.setPerfPatternMemory(mem.get());
+        r.seq.currentPattern()->tracks[0].lastStep = 7;
+        r.fxB(0, 5, 43, uint8_t(jump));
+        CHECK(r.seq.setTrackPattern(0, 2, false));
+        r.seq.playSelection(2, 5, 0, 0, true);
+        CHECK(recordTrackSteps(r, 0, 5) ==
+              std::vector<int>({2, 3, 4, 5, 2}));
+        CHECK_EQ(r.seq.trackPattern(0), 2);
+    }
+}
+
+TEST(polymeter_commit_resets_overrides_and_runs_new_step_start) {
+    Rig r(2.0f);
+    std::unique_ptr<PerfPatternMemory> mem(new PerfPatternMemory);
+    r.seq.setPerfPatternMemory(mem.get());
+    r.host.fill = [](uint8_t num, Pattern& p) {
+        if (num != 2) return;
+        p.tracks[0].steps[0].note = 70;
+        p.tracks[0].steps[0].instrument = 0;
+        p.tracks[0].steps[0].fx[0] = {44, 0};
+        p.tracks[0].steps[0].fx[1] = {45, 0};
+    };
+    fourStepNotes(r);
+    r.seq.currentPattern()->tracks[0].lastStep = 3;
+    r.fxB(0, 0, 44, 1);   // REV
+    r.fxA(0, 0, 45, 8);   // 4X
+    CHECK(r.seq.setTrackPattern(0, 2, false));
+    r.seq.play(0);
+    const auto positions = recordTrackStepBlocks(r, 0, 6);
+    CHECK_EQ(r.seq.trackPattern(0), 2);
+    const auto notes = r.sink.of(Ev::NoteOn, 0);
+    bool sawNewInitial = false;
+    for (const Ev& e : notes) sawNewInitial = sawNewInitial || e.a == 70;
+    CHECK(sawNewInitial);
+    CHECK_EQ(positions.size(), 6u);
+    if (positions.size() == 6) {
+        for (const auto& position : positions)
+            CHECK(position.second >= 0);
+        for (size_t i = 0; i < positions.size(); ++i)
+            CHECK(positions[i].first >= 0);
+        CHECK_EQ(positions[4].first, 0);
+        CHECK_EQ(positions[5].first, 1);
+        const int committedInterval =
+            positions[5].second - positions[4].second;
+        CHECK_NEAR(double(committedInterval),
+                   double(positions[1].second - positions[0].second) * 32.0,
+                   80.0);
+    }
+}
+
+TEST(polymeter_break_resets_w_and_k_overrides) {
+    Rig r(2.0f);
+    fourStepNotes(r);
+    r.seq.currentPattern()->tracks[0].lastStep = 3;
+    r.fxA(0, 1, 45, 8);
+    r.fxB(0, 1, 44, 2);
+    r.fxA(0, 2, 13, 0);
+    r.seq.play(0);
+    CHECK(r.runUntil([&] { return r.host.patternEnds >= 1; }));
+    CHECK_EQ(r.seq.step(0), 0);
+    r.step(0, 1).fx[0].type = 0;
+    r.step(0, 1).fx[1].type = 0;
+    const std::vector<int> afterBreak = recordTrackSteps(r, 0, 4);
+    const std::vector<int> forward({1, 2, 3, 0});
+    CHECK_EQ(afterBreak.size(), forward.size());
+    for (size_t i = 0; i < forward.size(); ++i)
+        CHECK_EQ(afterBreak[i], forward[i]);
+}
+
+TEST(polymeter_break_commits_with_new_pattern_start_policy) {
+    Rig r(2.0f);
+    std::unique_ptr<PerfPatternMemory> mem(new PerfPatternMemory);
+    r.seq.setPerfPatternMemory(mem.get());
+    commitTestMode = 5;
+    r.host.fill = fillCommitTestPattern;
+    fourStepNotes(r);
+    r.seq.currentPattern()->tracks[0].lastStep = 3;
+    r.fxB(0, 1, 44, 2);
+    r.fxA(0, 2, 13, 0);
+    CHECK(r.seq.setTrackPattern(0, 2, false));
+    r.seq.play(0);
+    CHECK(r.runUntil([&] { return r.seq.trackPattern(0) == 2; }));
+    CHECK_EQ(r.seq.step(0), 1);
+}
+
+// Y 1..128 clamps to [ls, li].
+TEST(polymeter_y_clamps_to_loop_bounds) {
+    for (int v : {1, 5, 128}) {
+        Rig r(2.0f);
+        fourStepNotes(r);
+        r.seq.currentPattern()->tracks[0].lastStep = 3;
+        r.fxB(0, 3, 43, uint8_t(v));   // Y v on step 3 -> clamp to li=3
+        r.seq.play(0);
+        const std::vector<int> expected =
+            v == 1 ? std::vector<int>({0, 1, 2, 3, 0, 1})
+                   : std::vector<int>({0, 1, 2, 3, 3, 3});
+        CHECK(recordTrackSteps(r, 0, 6) == expected);
+    }
+    {   // Y 2 jumps to step 2 (1-based -> index 1).
+        Rig r(2.0f);
+        fourStepNotes(r);
+        r.seq.currentPattern()->tracks[0].lastStep = 3;
+        r.fxB(0, 3, 43, 2);
+        r.seq.play(0);
+        CHECK(recordTrackSteps(r, 0, 7) ==
+              std::vector<int>({0, 1, 2, 3, 1, 2, 3}));
+    }
+}
+
+TEST(polymeter_y_preserves_direction_phase) {
+    {
+        Rig r(2.0f);
+        fourStepNotes(r);
+        r.seq.currentPattern()->tracks[0].lastStep = 3;
+        r.fxB(0, 0, 44, 7);
+        r.fxB(0, 3, 43, 2);
+        r.seq.play(0);
+        CHECK(recordTrackSteps(r, 0, 6) ==
+              std::vector<int>({0, 2, 1, 3, 1, 0}));
+    }
+    {
+        Rig r(2.0f);
+        fourStepNotes(r);
+        r.seq.currentPattern()->tracks[0].lastStep = 3;
+        r.fxB(0, 0, 44, 2);
+        r.seq.play(0);
+        CHECK(r.runUntil([&] {
+            return r.seq.step(0) == 3 && r.seq.microStep(0) > 1;
+        }));
+        r.fxB(0, 2, 43, 2);
+        CHECK(r.runUntil([&] {
+            return r.seq.step(0) == 2 && r.seq.microStep(0) > 1;
+        }));
+        const auto afterJump = recordTrackSteps(r, 0, 4);
+        CHECK(afterJump == std::vector<int>({1, 0, 1, 2}));
+    }
+    {
+        Rig r(2.0f);
+        fourStepNotes(r);
+        r.seq.currentPattern()->tracks[0].lastStep = 3;
+        r.fxB(0, 0, 44, 3);
+        r.seq.play(0);
+        int threeVisits = 0;
+        int previous = r.seq.step(0);
+        bool installed = false;
+        for (int i = 0; i < 200000 && !installed; ++i) {
+            r.block();
+            const int current = r.seq.step(0);
+            if (current != previous) {
+                if (current == 3) ++threeVisits;
+                if (threeVisits == 2) {
+                    r.fxB(0, 2, 43, 2);
+                    installed = true;
+                }
+            }
+            previous = current;
+        }
+        CHECK(installed);
+        CHECK(r.runUntil([&] {
+            return r.seq.step(0) == 2 && r.seq.microStep(0) > 1;
+        }));
+        CHECK(recordTrackSteps(r, 0, 4) ==
+              std::vector<int>({1, 0, 0, 1}));
+    }
+}
+
+// Y in selection mode clamps to [selStart, selEnd].
+TEST(polymeter_y_in_selection_mode) {
+    Rig r(2.0f);
+    fourStepNotes(r);
+    r.seq.currentPattern()->tracks[0].lastStep = 7;
+    r.fxB(0, 5, 43, 0);   // Y END on step 5 -> wrap to selStart=2
+    r.seq.playSelection(2, 5, 0, 0, true);  // ls=2, li=5
+    CHECK(recordTrackSteps(r, 0, 8) ==
+          std::vector<int>({2, 3, 4, 5, 2, 3, 4, 5}));
+}
+
+// All direction modes.
+TEST(polymeter_direction_modes) {
+    for (int mode = 0; mode <= 30; ++mode) {
+        Rig r(2.0f);
+        r.seq.currentPattern()->tracks[0].lastStep = 3;
+        r.fxB(0, 2, 44, mode);
+        r.seq.play(2);
+        int expected = 2;
+        if (mode == 1) expected = 3;
+        else if (mode == 5) expected = 1;
+        else if (mode >= 11) {
+            uint8_t rollSel = 0;
+            expected = seq::tableStep(
+                uint8_t(mode - 11 + seq::kPlayFirstTable), 0, 3, rollSel);
+        }
+        CHECK(recordTrackSteps(r, 0, 1) ==
+              std::vector<int>({expected}));
+    }
+    struct Case {
+        uint8_t mode;
+        std::vector<int> expected;
+    };
+    const Case cases[] = {
+        {0, {0, 1, 2, 3, 0, 1, 2, 3}},
+        {1, {3, 2, 1, 0, 3, 2, 1, 0}},
+        {2, {0, 1, 2, 3, 2, 1, 0, 1}},
+        {3, {0, 1, 2, 3, 3, 2, 1, 0, 0, 1}},
+        {4, {0, 3, 1, 2, 0, 3, 1, 2}},
+        {6, {0, 2, 1, 3, 0, 2, 1, 3}},
+        {7, {0, 2, 1, 3, 2, 0, 3, 1}},
+        {8, {0, 0, 1, 1, 2, 2, 3, 3}},
+    };
+    for (const Case& c : cases) {
+        Rig r(2.0f);
+        fourStepNotes(r);
+        r.seq.currentPattern()->tracks[0].lastStep = 3;
+        r.fxB(0, 0, 44, c.mode);   // W mode on step 0
+        r.seq.play(0);
+        CHECK(recordTrackSteps(r, 0, int(c.expected.size())) == c.expected);
+    }
+
+    {
+        Rig r(2.0f);
+        fourStepNotes(r);
+        r.seq.currentPattern()->tracks[0].lastStep = 3;
+        r.fxB(0, 1, 44, 5);
+        r.seq.play(1);
+        CHECK(recordTrackSteps(r, 0, 8) ==
+              std::vector<int>({1, 2, 0, 3, 1, 2, 0, 3}));
+    }
+    for (int mode : {9, 10}) {
+        Rig r(2.0f);
+        fourStepNotes(r);
+        r.seq.currentPattern()->tracks[0].lastStep = 3;
+        r.fxB(0, 0, 44, mode);
+        r.seq.play(0);
+        const std::vector<int> steps = recordTrackSteps(r, 0, 8);
+        CHECK(steps.size() == 8);
+        for (int s : steps) CHECK(s >= 0 && s <= 3);
+    }
+    const std::vector<std::vector<int>> expected2 = {
+        {0, 1, 0, 1, 0, 1}, {1, 0, 1, 0, 1, 0},
+        {0, 1, 0, 1, 0, 1}, {0, 1, 1, 0, 0, 1},
+        {0, 1, 0, 1, 0, 1}, {0, 1, 0, 1, 0, 1},
+        {0, 1, 0, 1, 0, 1}, {0, 1, 0, 1, 0, 1},
+        {0, 0, 1, 1, 0, 0}
+    };
+    for (int mode = 0; mode < 9; ++mode) {
+        Rig r(2.0f);
+        fourStepNotes(r);
+        r.seq.currentPattern()->tracks[0].lastStep = 1;
+        r.fxB(0, 0, 44, mode);
+        r.seq.play(0);
+        CHECK(recordTrackSteps(r, 0, 6) == expected2[mode]);
+    }
+    for (int len : {1, 2, 3, 4, 5, 16, 128}) {
+        for (int mode : {4, 5, 6}) {
+            Rig r(10.0f);
+            r.seq.currentPattern()->tracks[0].lastStep = uint8_t(len - 1);
+            const int start = mode == 5 ? (len - 1) / 2 : 0;
+            r.fxB(0, start, 44, uint8_t(mode));
+            r.seq.play(start);
+            const std::vector<int> steps = recordTrackSteps(r, 0, len);
+            CHECK_EQ(int(steps.size()), len);
+            std::vector<bool> seen(size_t(len), false);
+            for (int s : steps) {
+                CHECK(s >= 0 && s < len);
+                if (s >= 0 && s < len) seen[size_t(s)] = true;
+            }
+            for (bool present : seen) CHECK(present);
+        }
+    }
+    for (int len : {2, 4}) {
+        for (int mode = 11; mode <= 30; ++mode) {
+            Rig r(5.0f);
+            fourStepNotes(r);
+            r.seq.currentPattern()->tracks[0].lastStep = len - 1;
+            r.fxB(0, 0, 44, mode);
+            r.seq.play(0);
+            std::vector<int> expected = {0};
+            for (int k = 1; k < seq::kPlayModeTableLen; ++k) {
+                uint8_t rollSel = 0;
+                const int raw = seq::tableStep(
+                    uint8_t(mode - 11 + seq::kPlayFirstTable), k,
+                    len - 1, rollSel);
+                expected.push_back(raw % len);
+            }
+            CHECK(recordTrackSteps(r, 0, seq::kPlayModeTableLen) == expected);
+        }
+    }
+    {
+        Rig r(2.0f);
+        fourStepNotes(r);
+        r.seq.setPerformanceMode(true);
+        r.seq.setPerfTrackLength(0, 3);
+        r.seq.setPerfPlayMode(0, seq::kPlayBack);
+        r.fxB(0, 3, 44, 2);
+        r.seq.play(0);
+        const std::vector<int> actual = recordTrackSteps(r, 0, 8);
+        const std::vector<int> expected({3, 2, 1, 0, 3, 2, 1, 0});
+        CHECK_EQ(actual.size(), expected.size());
+        for (size_t i = 0; i < expected.size(); ++i) CHECK_EQ(actual[i], expected[i]);
+    }
+}
+
+TEST(polymeter_initial_w_and_k_execute_once_before_first_interval) {
+    Rig reference(2.0f);
+    reference.seq.currentPattern()->tracks[0].lastStep = 3;
+    reference.fxB(0, 2, 45, 8);
+    reference.seq.play(2);
+    const auto ref = recordTrackStepBlocks(reference, 0, 2);
+
+    Rig r(2.0f);
+    r.seq.currentPattern()->tracks[0].lastStep = 3;
+    r.fxB(0, 2, 44, 0);
+    r.fxA(0, 2, 45, 8);
+    r.seq.play(2);
+    const auto actual = recordTrackStepBlocks(r, 0, 2);
+    CHECK_EQ(actual.size(), 2u);
+    CHECK_EQ(ref.size(), 2u);
+    if (actual.size() == 2 && ref.size() == 2) {
+        CHECK_EQ(actual[0].first, 2);
+        CHECK_EQ(actual[1].first, 3);
+        CHECK_EQ(actual[1].second - actual[0].second,
+                 ref[1].second - ref[0].second);
+    }
+}
+
+TEST(polymeter_initial_w_uses_source_fx_not_destination_fx) {
+    Rig r(2.0f);
+    fourStepNotes(r);
+    r.seq.currentPattern()->tracks[0].lastStep = 3;
+    r.fxB(0, 0, 44, 1);
+    r.fxA(0, 0, 45, 8);
+    r.fxB(0, 3, 44, 0);
+    r.fxA(0, 3, 45, 0);
+    r.seq.play(0);
+    CHECK(recordTrackSteps(r, 0, 4) ==
+          std::vector<int>({3, 2, 1, 0}));
+    const auto intervals = recordTrackStepBlocks(r, 0, 2);
+    CHECK_EQ(intervals.size(), 2u);
+    if (intervals.size() == 2)
+        CHECK(intervals[1].second - intervals[0].second < 1000);
+}
+
+TEST(polymeter_fx2_wins_initial_commit_and_break) {
+    {
+        Rig r(2.0f);
+        fourStepNotes(r);
+        r.seq.currentPattern()->tracks[0].lastStep = 3;
+        r.fxB(0, 0, 44, 5);
+        r.fxA(0, 0, 44, 1);
+        r.seq.play(0);
+        CHECK(recordTrackSteps(r, 0, 4) ==
+              std::vector<int>({3, 2, 1, 0}));
+    }
+    {
+        Rig r(2.0f);
+        std::unique_ptr<PerfPatternMemory> mem(new PerfPatternMemory);
+        r.seq.setPerfPatternMemory(mem.get());
+        r.host.fill = [](uint8_t num, Pattern& p) {
+            if (num != 2) return;
+            p.tracks[0].lastStep = 3;
+            p.tracks[0].steps[0].fx[0] = {44, 5};
+            p.tracks[0].steps[0].fx[1] = {44, 1};
+        };
+        fourStepNotes(r);
+        r.seq.currentPattern()->tracks[0].lastStep = 3;
+        CHECK(r.seq.setTrackPattern(0, 2, false));
+        r.seq.play(0);
+        CHECK(recordTrackSteps(r, 0, 8) ==
+              std::vector<int>({0, 1, 2, 3, 3, 2, 1, 0}));
+        CHECK_EQ(r.seq.trackPattern(0), 2);
+    }
+    {
+        Rig r(2.0f);
+        std::unique_ptr<PerfPatternMemory> mem(new PerfPatternMemory);
+        r.seq.setPerfPatternMemory(mem.get());
+        r.host.fill = [](uint8_t num, Pattern& p) {
+            if (num != 2) return;
+            p.tracks[0].lastStep = 3;
+            p.tracks[0].steps[0].fx[0] = {44, 4};
+            p.tracks[0].steps[0].fx[1] = {44, 1};
+        };
+        fourStepNotes(r);
+        r.seq.currentPattern()->tracks[0].lastStep = 3;
+        r.fxB(0, 0, 44, 2);
+        r.fxA(0, 1, 13, 0);
+        CHECK(r.seq.setTrackPattern(0, 2, false));
+        r.seq.play(0);
+        CHECK(r.runUntil([&] { return r.seq.trackPattern(0) == 2; }));
+        CHECK_EQ(r.seq.step(0), 3);
+    }
+}
+
+TEST(polymeter_one_step_loop_commits_queued_pattern) {
+    Rig r(2.0f);
+    std::unique_ptr<PerfPatternMemory> mem(new PerfPatternMemory);
+    r.seq.setPerfPatternMemory(mem.get());
+    r.seq.currentPattern()->tracks[0].lastStep = 0;
+    CHECK(r.seq.setTrackPattern(0, 2, false));
+    r.seq.play(0);
+    runTrackAdvances(r, 0, 1);
+    CHECK_EQ(r.seq.trackPattern(0), 2);
+}
+
+TEST(polymeter_commit_direction_aware_recovery) {
+    for (int mode : {5, 11}) {
+        Rig r(20.0f);
+        std::unique_ptr<PerfPatternMemory> mem(new PerfPatternMemory);
+        r.seq.setPerfPatternMemory(mem.get());
+        commitTestMode = uint8_t(mode);
+        r.host.fill = fillCommitTestPattern;
+        r.seq.currentPattern()->tracks[0].lastStep = 7;
+        r.fxB(0, 0, 44, mode);
+        r.seq.play(0);
+        CHECK(r.seq.setTrackPattern(0, 2, false));
+        CHECK(r.runUntil([&] { return r.seq.trackPattern(0) == 2; }));
+        CHECK_EQ(r.seq.step(0), mode == 5 ? 1 : 0);
+        CHECK(r.seq.microStep(0) >= 1);
+    }
+}
+
+TEST(polymeter_invalid_loop_bounds_are_safe) {
+    {
+        Rig r(2.0f);
+        r.seq.setPerformanceMode(true);
+        r.seq.setPerfTrackLength(0, 1);
+        r.seq.playSelection(5, 7, 0, 0, true);
+        CHECK(r.seq.step(0) >= 0 && r.seq.step(0) <= 7);
+    }
+    {
+        Rig r(2.0f);
+        std::unique_ptr<PerfPatternMemory> mem(new PerfPatternMemory);
+        r.seq.setPerfPatternMemory(mem.get());
+        r.seq.playSelection(5, 7, 0, 0, true);
+        r.host.fill = [](uint8_t num, Pattern& p) {
+            if (num == 2) p.tracks[0].lastStep = 1;
+        };
+        CHECK(r.seq.setTrackPattern(0, 2, true));
+        CHECK(r.runUntil([&] { return r.seq.trackPattern(0) == 2; }));
+        CHECK(r.seq.step(0) >= 0 && r.seq.step(0) < kStepCount);
+    }
+}
+
+TEST(polymeter_lep_queued_commit_uses_full_2len_cycle) {
+    Rig r(2.0f);
+    std::unique_ptr<PerfPatternMemory> mem(new PerfPatternMemory);
+    r.seq.setPerfPatternMemory(mem.get());
+    fourStepNotes(r);
+    r.seq.currentPattern()->tracks[0].lastStep = 3;
+    r.fxB(0, 0, 44, 7);
+    CHECK(r.seq.setTrackPattern(0, 2, false));
+    r.seq.play(0);
+    int firstCommit = 0;
+    for (int i = 1; i <= 12; ++i) {
+        runTrackAdvances(r, 0, 1);
+        if (!firstCommit && r.seq.trackPattern(0) == 2) firstCommit = i;
+    }
+    CHECK_EQ(firstCommit, 8);
+}
+
+TEST(polymeter_queued_commit_boundaries_for_nonforward_modes) {
+    struct Case {
+        uint8_t mode;
+        int boundary;
+    };
+    const Case cases[] = {
+        {2, 7}, {3, 9}, {9, 4}, {10, 4}, {11, 128}
+    };
+    for (const Case& c : cases) {
+        Rig r(5.0f);
+        std::unique_ptr<PerfPatternMemory> mem(new PerfPatternMemory);
+        r.seq.setPerfPatternMemory(mem.get());
+        r.seq.currentPattern()->tracks[0].lastStep = 3;
+        r.fxB(0, 0, 44, c.mode);
+        CHECK(r.seq.setTrackPattern(0, 2, false));
+        r.seq.play(0);
+        int firstCommit = 0;
+        for (int i = 1; i <= c.boundary + 2; ++i) {
+            runTrackAdvances(r, 0, 1);
+            if (!firstCommit && r.seq.trackPattern(0) == 2)
+                firstCommit = i;
+        }
+
+        CHECK_EQ(firstCommit, c.boundary);
+    }
+}
+
+TEST(polymeter_table_like_modes_enter_at_index_zero) {
+    for (int mode : {4, 5, 6, 11}) {
+        Rig r(2.0f);
+        fourStepNotes(r);
+        r.seq.currentPattern()->tracks[0].lastStep = 3;
+        r.fxB(0, 2, 44, uint8_t(mode));
+        r.seq.play(0);
+        CHECK(r.runUntil([&] {
+            return r.seq.step(0) == 2 && r.seq.microStep(0) > 1;
+        }));
+        CHECK(r.runUntil([&] { return r.seq.step(0) != 2; }));
+        if (mode == 4 || mode == 6) CHECK_EQ(r.seq.step(0), 0);
+        else if (mode == 5) CHECK_EQ(r.seq.step(0), 1);
+        else CHECK_EQ(r.seq.step(0), 0);
+    }
+}
+
+// All 9 K clock rates.
+TEST(polymeter_clock_rates) {
+    double blocksPerStep[9] = {};
+    for (int v = 0; v < 9; ++v) {
+        Rig r(2.0f);
+        fourStepNotes(r);
+        r.seq.currentPattern()->tracks[0].lastStep = 3;
+        r.fxB(0, 0, 45, uint8_t(v));   // K rate on step 0
+        r.seq.play(0);
+        const auto steps = recordTrackStepBlocks(r, 0, 3);
+        CHECK(steps.size() == 3);
+        CHECK(steps[0].first == 0);
+        CHECK(steps[1].first == 1);
+        CHECK(steps[2].first == 2);
+        blocksPerStep[v] = double(steps[2].second - steps[1].second);
+    }
+    for (int v = 0; v < 9; ++v) {
+        CHECK_NEAR(blocksPerStep[v],
+                   blocksPerStep[4] * seq::kTrackStepMicros[v] /
+                       seq::kTrackStepMicros[4],
+                   blocksPerStep[4] * 0.03);
+    }
+    {
+        Rig r(2.0f);
+        fourStepNotes(r);
+        r.seq.currentPattern()->tracks[0].lastStep = 3;
+        r.fxB(0, 0, 45, 4);   // 1X
+        r.fxB(0, 2, 45, 8);   // 4X
+        r.fxB(0, 3, 45, 0);   // /8
+        r.seq.play(0);
+        const auto steps = recordTrackStepBlocks(r, 0, 5);
+        CHECK(steps.size() == 5);
+        CHECK((std::vector<int>{steps[0].first, steps[1].first, steps[2].first,
+                                steps[3].first, steps[4].first} ==
+               std::vector<int>({0, 1, 2, 3, 0})));
+        const int oneX = steps[2].second - steps[1].second;
+        const int fourX = steps[3].second - steps[2].second;
+        const int eighthX = steps[4].second - steps[3].second;
+        CHECK_NEAR(double(fourX), double(oneX) / 4.0, 3.0);
+        CHECK_NEAR(double(eighthX), double(oneX) * 8.0, double(oneX) * 0.03);
+    }
+}
+
+TEST(polymeter_track0_clock_rates_preserve_song_preload) {
+    for (uint8_t rate = 0; rate < 9; ++rate) {
+        Rig r(120.0f);
+        r.project.playlist[0] = 1;
+        r.project.playlist[1] = 2;
+        r.project.setCurrentPattern(1);
+        r.seq.attach(&r.sink, &r.host, &r.project, &r.a, &r.b);
+        r.host.loadPattern(1, r.a, true);
+        r.host.loads.clear();
+        r.a.tracks[0].lastStep = 3;
+        r.fxB(0, 0, 45, rate);
+        r.seq.playSong(0);
+        CHECK(r.runUntil([&] { return r.host.patternAdvances == 1; }));
+        CHECK_EQ(r.host.loads.size(), 1u);
+        CHECK_EQ(r.host.loads[0].num, 2);
+        CHECK(!r.host.loads[0].sync);
+        CHECK_EQ(r.host.loads[0].tick, uint64_t(12 + 3 * 576));
+        CHECK_EQ(r.seq.songPosition(), 1);
+    }
+}
+
+TEST(polymeter_track0_song_loop_invariance_across_rates) {
+    struct Events {
+        std::vector<int> patternLoads;
+        std::vector<uint64_t> loadTicks;
+        std::vector<uint64_t> endTicks;
+        int advances = 0;
+        int songPos = 0;
+    };
+    const auto run = [](uint8_t rate) {
+        Rig r(120.0f);
+        r.project.playlist[0] = 1;
+        r.project.playlist[1] = 2;
+        r.project.setCurrentPattern(1);
+        songTestTrack0Rate = rate;
+        r.host.fill = fillSongTestPattern;
+        r.seq.attach(&r.sink, &r.host, &r.project, &r.a, &r.b);
+        r.host.loadPattern(1, r.a, true);
+        r.host.loads.clear();
+        r.seq.playSong(0);
+        CHECK(r.runUntil([&] { return r.host.patternEnds >= 5; }));
+        Events out;
+        for (const Load& load : r.host.loads) {
+            out.patternLoads.push_back(load.num);
+            out.loadTicks.push_back(load.tick);
+        }
+        out.endTicks = r.host.endTicks;
+        out.advances = r.host.patternAdvances;
+        out.songPos = r.seq.songPosition();
+        return out;
+    };
+    const Events reference = run(4);
+    for (uint8_t rate = 0; rate < 9; ++rate) {
+        const Events actual = run(rate);
+        CHECK(actual.patternLoads == reference.patternLoads);
+        CHECK(actual.loadTicks == reference.loadTicks);
+        CHECK(actual.endTicks == reference.endTicks);
+        CHECK_EQ(actual.advances, reference.advances);
+        CHECK_EQ(actual.songPos, reference.songPos);
+    }
+}
+
+// GateLength and MicroMove bounds against stepMicros-1.
+TEST(polymeter_gate_and_micromove_bounds) {
+    Rig r(120.0f);
+    fourStepNotes(r);
+    r.seq.currentPattern()->tracks[0].lastStep = 3;
+    // K /8 -> stepMicros=384, gate max = 383.
+    r.fxB(0, 0, 45, 0);   // /8
+    r.fxB(0, 0, 20, 100); // Gate 100% -> gateLimit = 383
+    r.seq.play(0);
+    runNB(r, 4 * 45);
+    CHECK(r.seq.step(0) >= 0 && r.seq.step(0) <= 3);
+    // K 4X -> stepMicros=12, gate max = 11.
+    {
+        Rig r2(120.0f);
+        fourStepNotes(r2);
+        r2.seq.currentPattern()->tracks[0].lastStep = 3;
+        r2.fxB(0, 0, 45, 8);   // 4X
+        r2.fxB(0, 0, 20, 100); // Gate 100% -> gateLimit = 11
+        r2.seq.play(0);
+        runNB(r2, 4 * 45);
+        CHECK(r2.seq.step(0) >= 0 && r2.seq.step(0) <= 3);
+    }
+    {
+        Rig rSlow(120.0f);
+        rSlow.setNote(0, 0, 60);
+        rSlow.fxA(0, 0, 45, 0);
+        rSlow.fxB(0, 0, 2, 100);
+        rSlow.seq.play(0);
+        CHECK(rSlow.runUntil(
+            [&] { return !rSlow.sink.of(Ev::NoteOn, 0).empty(); }));
+        const auto notes = rSlow.sink.of(Ev::NoteOn, 0);
+        CHECK_EQ(notes.size(), 1u);
+        CHECK_EQ(notes[0].tick, uint64_t(4620));
+    }
+    {
+        Rig rOneX(120.0f);
+        rOneX.setNote(0, 0, 60);
+        rOneX.fxB(0, 0, 2, 100);
+        rOneX.seq.play(0);
+        CHECK(rOneX.runUntil([&] {
+            return !rOneX.sink.of(Ev::NoteOn, 0).empty();
+        }));
+        const auto notes = rOneX.sink.of(Ev::NoteOn, 0);
+        CHECK_EQ(notes.size(), 1u);
+        CHECK_EQ(notes[0].tick, uint64_t(588));
+    }
+    {
+        Rig rFast(120.0f);
+        rFast.setNote(0, 0, 60);
+        rFast.fxA(0, 0, 45, 8);
+        rFast.fxB(0, 0, 2, 100);
+        rFast.seq.play(0);
+        CHECK(rFast.runUntil(
+            [&] { return !rFast.sink.of(Ev::NoteOn, 0).empty(); }));
+        const auto notes = rFast.sink.of(Ev::NoteOn, 0);
+        CHECK_EQ(notes.size(), 1u);
+        CHECK_EQ(notes[0].tick, uint64_t(156));
+    }
+    {
+        Rig rMidi(120.0f);
+        MidiInstrument midi = rMidi.project.midiInstrument(0);
+        midi.extra[0] = 50;
+        rMidi.project.setMidiInstrument(0, midi);
+        rMidi.setNote(8, 0, 60, 48);
+        rMidi.fxA(8, 0, 45, 0);
+        rMidi.fxB(8, 0, 2, 100);
+        rMidi.seq.play(0);
+        CHECK(rMidi.runUntil([&] {
+            return !rMidi.sink.midiNoteOns().empty();
+        }));
+        const auto notes = rMidi.sink.midiNoteOns();
+        CHECK_EQ(notes.size(), 1u);
+        CHECK_EQ(notes[0].tick, uint64_t(4932));
+    }
+    {
+        Rig rCross(120.0f);
+        MidiInstrument midi = rCross.project.midiInstrument(0);
+        midi.extra[0] = 47;
+        rCross.project.setMidiInstrument(0, midi);
+        rCross.setNote(8, 0, 60, 48);
+        rCross.fxA(8, 0, 45, 8);
+        rCross.fxB(8, 0, 2, 100);
+        rCross.seq.play(0);
+        CHECK(rCross.runUntil([&] {
+            return !rCross.sink.midiNoteOns().empty();
+        }));
+        CHECK(rCross.seq.step(8) >= 2);
+        const auto notes = rCross.sink.midiNoteOns();
+        CHECK_EQ(notes.size(), 1u);
+        CHECK_EQ(notes[0].tick, uint64_t(420));
+    }
+}
+
+TEST(polymeter_clock_output_and_master_position_are_invariant) {
+    Rig baseline(120.0f);
+    Rig mixed(120.0f);
+    for (int t = 0; t < 16; ++t) {
+        mixed.seq.currentPattern()->tracks[t].lastStep = 31;
+        mixed.fxB(t, 0, 45, uint8_t(t % 9));
+    }
+    baseline.seq.currentPattern()->tracks[0].lastStep = 31;
+    baseline.seq.play(0);
+    mixed.seq.play(0);
+    for (int i = 0; i < 3000; ++i) {
+        baseline.block();
+        mixed.block();
+    }
+    const auto baselineClocks = baseline.sink.midiStatus(0xF8);
+    const auto mixedClocks = mixed.sink.midiStatus(0xF8);
+    CHECK_EQ(baselineClocks.size(), mixedClocks.size());
+    for (size_t i = 0; i < baselineClocks.size(); ++i)
+        CHECK_EQ(baselineClocks[i].tick, mixedClocks[i].tick);
+    CHECK_EQ(baseline.seq.patternPosition(), mixed.seq.patternPosition());
+}
+
+TEST(polymeter_external_midi_clock_invariance) {
+    Rig baseline(120.0f);
+    Rig mixed(120.0f);
+    baseline.seq.settings().clockIn = 1;
+    baseline.seq.settings().transportIn = 1;
+    mixed.seq.settings().clockIn = 1;
+    mixed.seq.settings().transportIn = 1;
+    baseline.seq.currentPattern()->tracks[0].lastStep = 15;
+    for (int t = 0; t < 16; ++t) {
+        mixed.seq.currentPattern()->tracks[t].lastStep = 15;
+        mixed.fxB(t, 0, 44, uint8_t(t % 11));
+        mixed.fxA(t, 0, 45, uint8_t(t % 9));
+    }
+    baseline.seq.userPlay(0);
+    mixed.seq.userPlay(0);
+    baseline.seq.midiRealtimeIn(MidiPortId::kUsb, 0xFA);
+    mixed.seq.midiRealtimeIn(MidiPortId::kUsb, 0xFA);
+    baseline.seq.midiRealtimeIn(MidiPortId::kUsb, 0xF8);
+    mixed.seq.midiRealtimeIn(MidiPortId::kUsb, 0xF8);
+    baseline.block();
+    mixed.block();
+    baseline.seq.settings().clockOut = 1;
+    mixed.seq.settings().clockOut = 1;
+    for (int i = 0; i < 192; ++i) {
+        baseline.seq.midiRealtimeIn(MidiPortId::kUsb, 0xF8);
+        mixed.seq.midiRealtimeIn(MidiPortId::kUsb, 0xF8);
+        baseline.block();
+        mixed.block();
+    }
+    CHECK_EQ(baseline.seq.patternPosition(), mixed.seq.patternPosition());
+    CHECK_EQ(baseline.host.patternEnds, mixed.host.patternEnds);
+    CHECK_EQ(mixed.host.patternEnds, 2);
+    const auto baselineClocks = baseline.sink.midiStatus(0xF8);
+    const auto mixedClocks = mixed.sink.midiStatus(0xF8);
+    CHECK_EQ(baselineClocks.size(), mixedClocks.size());
+    CHECK_EQ(mixedClocks.size(), 192u);
+    for (size_t i = 0; i < baselineClocks.size(); ++i)
+        CHECK_EQ(baselineClocks[i].tick, mixedClocks[i].tick);
+}
+
+// 16-track stress test: 1,000+ global steps, zero master-position drift, zero OOB.
+TEST(polymeter_16track_stress) {
+    Rig r(120.0f);
+    auto* p = r.seq.currentPattern();
+    for (int t = 0; t < 16; ++t) {
+        p->tracks[t].lastStep = 31;
+        for (int s = 0; s < 32; ++s) {
+            p->tracks[t].steps[s].note = int8_t(60 + t);
+            p->tracks[t].steps[s].instrument = uint8_t(t < 8 ? t : 64);
+        }
+        // Mix of modes across tracks.
+        r.fxB(t, 0, 44, uint8_t(1 + (t % 11)));   // direction mode
+        r.fxB(t, 0, 45, uint8_t(t % 9));           // clock rate
+    }
+    r.seq.play(0);
+    for (int i = 0; i < 100000 && r.seq.tickCount() < 1000 * seq::kTicksPerStep; ++i) {
+        r.block();
+        int mp = r.seq.patternPosition();
+        if (mp < 0 || mp > 31) { CHECK(false); break; }
+        for (int t = 0; t < 16; ++t) {
+            int s = r.seq.step(t);
+            if (s < 0 || s > 31) { CHECK(false); break; }
+        }
+    }
+    CHECK(r.seq.tickCount() >= 1000 * seq::kTicksPerStep);
+    CHECK_EQ(r.seq.patternPosition(),
+             int((r.seq.tickCount() / seq::kTicksPerStep) % 32));
+}
+
+TEST(polymeter_16track_advances_at_each_clock_rate) {
+    Rig r(2.0f);
+    auto* p = r.seq.currentPattern();
+    for (int t = 0; t < 16; ++t) {
+        p->tracks[t].lastStep = 31;
+        r.fxB(t, 0, 45, uint8_t(t % 9));
+    }
+    r.seq.play(0);
+    int advances[16] = {};
+    int previousMicro[16] = {};
+    for (int t = 0; t < 16; ++t) previousMicro[t] = r.seq.microStep(t);
+    for (int i = 0; i < 100000 &&
+                    r.seq.tickCount() < 20 * seq::kTicksPerStep; ++i) {
+        r.block();
+        for (int t = 0; t < 16; ++t) {
+            const int micro = r.seq.microStep(t);
+            if (micro == 1 && previousMicro[t] != 1) ++advances[t];
+            previousMicro[t] = micro;
+        }
+    }
+    const int masterSteps =
+        int(r.seq.tickCount() / seq::kTicksPerStep);
+    CHECK(masterSteps >= 20);
+    for (int t = 0; t < 16; ++t) {
+        const int expected = masterSteps * seq::kMicrosPerStep /
+                             seq::kTrackStepMicros[t % 9];
+        CHECK_NEAR(double(advances[t]), double(expected), 1.0);
     }
 }
