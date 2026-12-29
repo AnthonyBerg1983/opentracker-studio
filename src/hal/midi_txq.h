@@ -5,6 +5,7 @@
 #pragma once
 
 #include <stdint.h>
+#include "hal_api.h"
 
 namespace ot {
 namespace hal {
@@ -46,6 +47,7 @@ struct MidiTxQueue {
     uint32_t hiStreak = 0;
     uint32_t hiDropped = 0, loDropped = 0;
     uint32_t hiDroppedTotal = 0, loDroppedTotal = 0;
+    uint32_t rtPreemptCount = 0;
 
     uint8_t modeForChannel(uint8_t ch) const {
         ch &= 0x0Fu;
@@ -104,23 +106,70 @@ struct MidiTxQueue {
     }
     uint32_t dropped() const { return hiDroppedTotal + loDroppedTotal; }
 
-    // Accept a complete transmission unit. Rejection leaves both tiers
-    // unchanged and increments the tier's drop counter once.
-    bool pushTransaction(const uint8_t* d, uint32_t n, uint32_t nowUs) {
-        if (!d || n == 0) return false;
-        const bool high = isHighPriorityMsg(d, n);
+    static uint32_t messageLength(const uint8_t* d, uint32_t n) {
+        if (!d || n == 0 || d[0] < 0x80) return 0;
+        const uint8_t status = d[0];
+        if (status >= 0xF8) return 1;
+        if (status == 0xF0) return 0;
+        if (status >= 0xF0) {
+            const uint32_t len = status == 0xF2 ? 3 : (status == 0xF1 || status == 0xF3 ? 2 : 1);
+            if (len > n) return 0;
+            for (uint32_t i = 1; i < len; ++i)
+                if (d[i] >= 0x80) return 0;
+            return len;
+        }
+        const uint32_t len = (status & 0xE0) == 0xC0 ? 2 : 3;
+        if (len > n) return 0;
+        for (uint32_t i = 1; i < len; ++i)
+            if (d[i] >= 0x80) return 0;
+        return len;
+    }
+
+    template <class Visit>
+    bool scanTransaction(const uint8_t* d, uint32_t n, Visit visit) const {
+        for (uint32_t pos = 0; pos < n;) {
+            if (d[pos] >= 0xF8) {
+                visit(pos, 1, isHighPriorityMsg(d + pos, 1), true);
+                ++pos;
+                continue;
+            }
+            if (d[pos] == 0xF0) {
+                uint32_t i = pos + 1;
+                bool ended = false;
+                for (; i < n; ++i) {
+                    if (d[i] == 0xF7) {
+                        visit(pos, i - pos + 1, false, false);
+                        pos = i + 1;
+                        ended = true;
+                        break;
+                    }
+                    if (d[i] >= 0xF8) {
+                        continue;
+                    } else if (d[i] >= 0x80) {
+                        return false;
+                    }
+                }
+                if (!ended) return false;
+                continue;
+            }
+            const uint32_t len = messageLength(d + pos, n - pos);
+            if (len == 0) return false;
+            visit(pos, len, isHighPriorityMsg(d + pos, len), false);
+            pos += len;
+        }
+        return true;
+    }
+
+    void recordDrop(bool high) {
+        if (high) { ++hiDropped; ++hiDroppedTotal; }
+        else { ++loDropped; ++loDroppedTotal; }
+    }
+
+    void enqueueSegment(const uint8_t* d, uint32_t n, bool high, uint32_t nowUs) {
         uint8_t* dst = high ? hiBuf : buf;
         const uint32_t size = high ? kHiSize : kSize;
         volatile uint32_t& h = high ? hiHead : head;
-        const uint32_t t = high ? hiTail : tail;
         volatile uint32_t& dh = high ? hiDescHead : loDescHead;
-        volatile uint32_t& dt = high ? hiDescTail : loDescTail;
-        const uint32_t descSize = high ? kHiDescSize : kLoDescSize;
-        if (n > size - (h - t) || dh - dt >= descSize) {
-            if (high) { ++hiDropped; ++hiDroppedTotal; }
-            else { ++loDropped; ++loDroppedTotal; }
-            return false;
-        }
         for (uint32_t i = 0; i < n; ++i) {
             const uint32_t p = h + i;
             dst[p & (size - 1)] = d[i];
@@ -138,6 +187,91 @@ struct MidiTxQueue {
         desc.len = n;
         desc.consumed = false;
         dh = dh + 1;
+    }
+
+    // Accept a complete, explicitly framed transmission unit. Rejection leaves
+    // both tiers unchanged and increments the responsible tier once.
+    bool pushTransaction(const uint8_t* d, uint32_t n, uint32_t nowUs,
+                         MidiTxPolicy policy = MidiTxPolicy::kAtomic) {
+        if (!d || n == 0) return false;
+        if (d[0] < 0x80) {
+            recordDrop(false);
+            return false;
+        }
+
+        if (policy == MidiTxPolicy::kAtomic) {
+            bool high = false;
+            bool onlyRealtime = true;
+            const bool framed = scanTransaction(
+                d, n, [&](uint32_t, uint32_t, bool msgHigh, bool realtime) {
+                    high = high || msgHigh;
+                    if (!realtime) onlyRealtime = false;
+                });
+            if (!framed) {
+                recordDrop(false);
+                return false;
+            }
+            if (!onlyRealtime) {
+                const uint32_t room = high ? kHiSize - (hiHead - hiTail)
+                                           : kSize - (head - tail);
+                const uint32_t descRoom =
+                    high ? kHiDescSize - (hiDescHead - hiDescTail)
+                         : kLoDescSize - (loDescHead - loDescTail);
+                if (n > room || descRoom == 0) {
+                    recordDrop(high);
+                    return false;
+                }
+                enqueueSegment(d, n, high, nowUs);
+                return true;
+            }
+        }
+
+        uint32_t hiBytes = 0, loBytes = 0, hiSegments = 0, loSegments = 0;
+        bool segmentOpen = false, segmentHigh = false;
+        const bool framed = scanTransaction(d, n, [&](uint32_t, uint32_t len, bool high, bool realtime) {
+            (high ? hiBytes : loBytes) += len;
+            if (!realtime && segmentOpen && segmentHigh == high) return;
+            if (high) ++hiSegments;
+            else ++loSegments;
+            segmentOpen = !realtime;
+            segmentHigh = high;
+        });
+        if (!framed) {
+            recordDrop(false);
+            return false;
+        }
+
+        if (hiBytes > kHiSize - (hiHead - hiTail) ||
+            hiSegments > kHiDescSize - (hiDescHead - hiDescTail)) {
+            recordDrop(true);
+            return false;
+        }
+        if (loBytes > kSize - (head - tail) ||
+            loSegments > kLoDescSize - (loDescHead - loDescTail)) {
+            recordDrop(false);
+            return false;
+        }
+
+        uint32_t segmentStart = 0, segmentLen = 0;
+        segmentOpen = false;
+        scanTransaction(d, n, [&](uint32_t pos, uint32_t len, bool high, bool realtime) {
+            if (segmentOpen && (realtime || segmentHigh != high)) {
+                enqueueSegment(d + segmentStart, segmentLen, segmentHigh, nowUs);
+                segmentOpen = false;
+            }
+            if (realtime) {
+                enqueueSegment(d + pos, len, high, nowUs);
+                return;
+            }
+            if (!segmentOpen) {
+                segmentStart = pos;
+                segmentLen = 0;
+                segmentHigh = high;
+                segmentOpen = true;
+            }
+            segmentLen += len;
+        });
+        if (segmentOpen) enqueueSegment(d + segmentStart, segmentLen, segmentHigh, nowUs);
         return true;
     }
 
@@ -165,6 +299,7 @@ struct MidiTxQueue {
             const uint8_t b = hiBuf[pos & (kHiSize - 1)];
             if (b < 0xF8) continue;
             d.consumed = true;
+            if (active) ++rtPreemptCount;
             put(b);
             ++byteIndex;
             if (d.start == hiTail) ++hiTail;
@@ -272,8 +407,8 @@ struct MidiTxQueue {
             }
             if (active && activeRemaining == 0) active = false;
             if (!active) {
-                const bool hiWaiting = hiDescTail != hiDescHead;
-                const bool loWaiting = loDescTail != loDescHead;
+                const bool hiWaiting = (hiDescTail != hiDescHead) && hiRoom > 0;
+                const bool loWaiting = (loDescTail != loDescHead) && loRoom > 0;
                 if (!hiWaiting && !loWaiting) break;
                 const bool relief = loWaiting && hiStreak >= kHiPriorityMaxStreak;
                 activeHigh = hiWaiting && (!loWaiting || !relief);

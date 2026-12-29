@@ -513,6 +513,14 @@ public:
     std::vector<uint8_t> sent;
     std::deque<uint8_t> in;
     size_t sentUsb = 0, sentDin = 0;   // bytes sent per port
+    uint8_t txPriorityGlobal = 0;
+    uint32_t txPriorityChannels = 0;
+    int txPriorityCalls = 0;
+    void setTxPriorityMode(uint8_t globalMode, uint32_t channelPriority) override {
+        txPriorityGlobal = globalMode & 0x03u;
+        txPriorityChannels = channelPriority;
+        ++txPriorityCalls;
+    }
     bool send(ot::MidiPortId p, const uint8_t* d, uint32_t n) override {
         sent.insert(sent.end(), d, d + n);
         (p == ot::MidiPortId::kUsb ? sentUsb : sentDin) += n;
