@@ -370,32 +370,65 @@ void PatternScreen::drawGridVertical(Gfx& g, bool threeTracks) {
         g.fill(x, band0, dashX1 - x + 1, gh - 1, bg);
     }
 
-    // 6. Cursor-row shading (spec 20 §1.5, Part 2 C4): the playhead row while
-    //    playing, the step-1 (wrap) row otherwise; then the wrap line.
-    int wrapRow = -1, troughRow = -1;
+    // 6. Cursor-row shading (spec 20 §1.5, Part 2 C4): per-track playhead while
+    //    playing (full trough on active track, batched line on other tracks),
+    //    or full-width step-1 (wrap) row when stopped.
+    int wrapRow = -1;
     for (int r = 0; r < kRows; ++r)
         if (rowStep[r] == 0 && wrapRow < 0) wrapRow = r;
-    if (playing) {
-        const int ps = a.seq.step(track);
-        for (int r = 0; r < kRows; ++r)
-            if (rowStep[r] == ps) troughRow = r;
-    } else {
-        troughRow = wrapRow;
-    }
+
     // 7. Bottom fade of the grid control (style bit21).
-    // h - 1: the fade ends on row 423 and leaves the strip's edge row 424.
     wg::bottomFade(g, th, 0, gy, right - 1, gh - 1, bg);
-    if (troughRow >= 0) {
-        const int T = bandTop(troughRow);
-        const uint32_t tc = gc(th, kGcTrough);
+
+    const uint32_t tc = gc(th, kGcTrough);
+    auto drawFullTrough = [&](int tx0, int tw, int r) {
+        if (r < 0 || tw <= 0) return;
+        const int T = bandTop(r);
         if (th.flag(slot::kFlagCursorRowGrad)) {
-            g.gradientRect(1, T - 11, right - 2, 10, wg::mix(bg, tc, 23), wg::mix(bg, tc, 223));
-            g.gradientRect(1, T + pitch, right - 2, 10, wg::mix(bg, tc, 223), wg::mix(bg, tc, 23));
+            g.gradientRect(tx0, T - 11, tw, 10, wg::mix(bg, tc, 23), wg::mix(bg, tc, 223));
+            g.gradientRect(tx0, T + pitch, tw, 10, wg::mix(bg, tc, 223), wg::mix(bg, tc, 23));
         } else {
-            g.fill(1, T - 11, right - 2, 10, tc);
-            g.fill(1, T + pitch, right - 2, 10, tc);
+            g.fill(tx0, T - 11, tw, 10, tc);
+            g.fill(tx0, T + pitch, tw, 10, tc);
         }
-        g.fill(1, T + pitch - 1, right - 2, 1, tc);
+        g.fill(tx0, T + pitch - 1, tw, 1, tc);
+    };
+
+    if (playing) {
+        int activeRow = -1, activeX0 = 0, activeW = 0;
+        bool otherBegun = false;
+
+        for (int v = 0; v < nT; ++v) {
+            const int t = firstTrack + v;
+            if (t >= kTrackCount) break;
+
+            const int ps = a.seq.step(t);
+            int trRow = -1;
+            for (int r = 0; r < kRows; ++r)
+                if (rowStep[r] == ps) { trRow = r; break; }
+            if (trRow < 0) continue;
+
+            int tx0 = trackX(v) + 1;
+            int tw = L.trackW - 1;
+            if (tx0 + tw > right - 1) tw = (right - 1) - tx0;
+            if (tw <= 0) continue;
+
+            if (t == track) {
+                activeRow = trRow;
+                activeX0 = tx0;
+                activeW = tw;
+            } else {
+                if (!otherBegun) {
+                    g.rectsBegin(tc);
+                    otherBegun = true;
+                }
+                g.rectsAdd(tx0, bandTop(trRow) + pitch - 1, tw, 1);
+            }
+        }
+        if (otherBegun) g.rectsEnd();
+        drawFullTrough(activeX0, activeW, activeRow);
+    } else {
+        drawFullTrough(1, right - 2, wrapRow);
     }
     // 8. Vertical separators [15] with their AA columns: a cached RAM_G
     //    fragment (2.x M0, Gfx::cached), static while the view does not change.
