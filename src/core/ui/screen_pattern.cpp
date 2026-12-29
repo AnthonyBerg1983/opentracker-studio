@@ -808,6 +808,18 @@ void PatternScreen::onButton(uint8_t id, uint8_t state) {
         case btn::Left:
         case btn::Right:
             if (state != kPress) break;
+            if (focus < 0 && !pop_.isOpen() && !fillOpen &&
+                (id == btn::Up || id == btn::Down) && ui_.isDown(btn::Rec)) {
+                const int delta = id == btn::Down ? 1 : -1;
+                const SelRect r = target();
+                if (pops::canNudgeSteps(a.pattern(), r, delta)) {
+                    a.editMode = true;
+                    a.pushUndo();
+                    pops::nudgeSteps(a.pattern(), r, delta);
+                    a.patternEdited();
+                }
+                break;
+            }
             if (focus >= 0 || ui_.isDown(btn::Pattern)) {
                 focusArrow(id);
                 break;

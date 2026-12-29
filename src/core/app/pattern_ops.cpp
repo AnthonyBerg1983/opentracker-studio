@@ -217,6 +217,93 @@ bool shrink(Pattern& p) {
     return true;
 }
 
+static bool trackNudgeRange(const Track& tr, const SelRect& r, int& s0, int& s1, int& yendStep) {
+    yendStep = -1;
+    int last = int(tr.lastStep);
+    if (last < 0) return false;
+    if (last >= kStepCount) last = kStepCount - 1;
+    if (r.s1 > r.s0) {
+        if (r.s0 < 0 || r.s0 > last) return false;
+        s0 = r.s0;
+        s1 = r.s1 > last ? last : r.s1;
+    } else {
+        if (r.s0 < 0 || r.s0 >= kStepCount) return false;
+        s0 = 0;
+        s1 = last;
+        for (int s = 0; s <= last; ++s) {
+            const Step& st = tr.steps[s];
+            if ((st.fx[0].type == uint8_t(ot::FxId::TrackJump) && st.fx[0].value == 0) ||
+                (st.fx[1].type == uint8_t(ot::FxId::TrackJump) && st.fx[1].value == 0)) {
+                yendStep = s;
+                s1 = s;
+                break;
+            }
+        }
+    }
+    return s1 > s0;
+}
+
+bool canNudgeSteps(const Pattern& p, const SelRect& r, int delta) {
+    if (delta == 0 || r.t1 < r.t0 || r.s1 < r.s0) return false;
+    const int t0 = r.t0 < 0 ? 0 : r.t0;
+    const int t1 = r.t1 >= kTrackCount ? kTrackCount - 1 : r.t1;
+    if (t0 > t1) return false;
+    for (int t = t0; t <= t1; ++t) {
+        int s0 = 0, s1 = 0, yendStep = -1;
+        if (trackNudgeRange(p.tracks[t], r, s0, s1, yendStep)) return true;
+    }
+    return false;
+}
+
+bool nudgeSteps(Pattern& p, const SelRect& r, int delta) {
+    if (delta == 0 || r.t1 < r.t0 || r.s1 < r.s0) return false;
+    const int dir = delta > 0 ? 1 : -1;
+    const int t0 = r.t0 < 0 ? 0 : r.t0;
+    const int t1 = r.t1 >= kTrackCount ? kTrackCount - 1 : r.t1;
+    if (t0 > t1) return false;
+    bool movedAny = false;
+    for (int t = t0; t <= t1; ++t) {
+        Track& tr = p.tracks[t];
+        int s0 = 0, s1 = 0, yendStep = -1;
+        if (!trackNudgeRange(tr, r, s0, s1, yendStep)) continue;
+        movedAny = true;
+        if (dir > 0) {
+            const Step saved = tr.steps[s1];
+            for (int s = s1; s > s0; --s) tr.steps[s] = tr.steps[s - 1];
+            tr.steps[s0] = saved;
+        } else {
+            const Step saved = tr.steps[s0];
+            for (int s = s0; s < s1; ++s) tr.steps[s] = tr.steps[s + 1];
+            tr.steps[s1] = saved;
+        }
+        if (yendStep == s1) {
+            const int movedTo = dir > 0 ? s0 : (s1 - 1);
+            int origSlot = -1;
+            ot::StepFx yendFx{uint8_t(ot::FxId::TrackJump), 0};
+            for (int slot = 0; slot < 2; ++slot) {
+                if (tr.steps[movedTo].fx[slot].type == uint8_t(ot::FxId::TrackJump) && tr.steps[movedTo].fx[slot].value == 0) {
+                    origSlot = slot;
+                    yendFx = tr.steps[movedTo].fx[slot];
+                    tr.steps[movedTo].fx[slot] = ot::StepFx{};
+                    break;
+                }
+            }
+            if (origSlot >= 0) {
+                ot::Step& dst = tr.steps[s1];
+                if (dst.fx[origSlot].type == uint8_t(ot::FxId::None)) {
+                    dst.fx[origSlot] = yendFx;
+                } else if (dst.fx[1 - origSlot].type == uint8_t(ot::FxId::None)) {
+                    dst.fx[1 - origSlot] = yendFx;
+                } else {
+                    tr.steps[movedTo].fx[origSlot] = dst.fx[1 - origSlot];
+                    dst.fx[1 - origSlot] = yendFx;
+                }
+            }
+        }
+    }
+    return movedAny;
+}
+
 void writeNote(Pattern& p, const SelRect& r, int note, uint8_t curInstr) {
     // spec 06 §1.6 Note column (0x133f0).
     if (!validRect(r)) return;

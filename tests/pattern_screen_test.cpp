@@ -912,3 +912,38 @@ TEST(instr_column_pad_auditions_in_edit_mode_when_stopped) {
     h.push(InputEvent::kPadUp, 2);
     CHECK(a.auditionTrack(2) < 0);
 }
+
+TEST(pattern_nudge_rec_up_down_and_undo_in_ui) {
+    Harness h;
+    App& a = *h.app;
+    pops::setLength(a.pattern(), 4);
+    a.pattern().tracks[0].steps[0].note = 60;
+    a.pattern().tracks[0].steps[0].instrument = 2;
+    a.pattern().tracks[0].steps[1].note = 64;
+    a.pattern().tracks[0].steps[2].note = 67;
+
+    h.down(btn::Rec);
+    h.tap(btn::Down);
+    h.up(btn::Rec);
+    CHECK_EQ(a.pattern().tracks[0].steps[0].note, kNoteEmpty);
+    CHECK_EQ(a.pattern().tracks[0].steps[1].note, 60);
+    CHECK_EQ(a.pattern().tracks[0].steps[1].instrument, 2);
+    CHECK_EQ(a.pattern().tracks[0].steps[2].note, 64);
+    CHECK_EQ(a.pattern().tracks[0].steps[3].note, 67);
+
+    CHECK(a.undoEdit());
+    CHECK_EQ(a.pattern().tracks[0].steps[0].note, 60);
+    CHECK_EQ(a.pattern().tracks[0].steps[0].instrument, 2);
+    CHECK_EQ(a.pattern().tracks[0].steps[1].note, 64);
+    CHECK_EQ(a.pattern().tracks[0].steps[2].note, 67);
+
+    h.down(btn::Rec);
+    h.tap(btn::Up);
+    h.up(btn::Rec);
+    CHECK_EQ(a.pattern().tracks[0].steps[0].note, 64);
+    CHECK_EQ(a.pattern().tracks[0].steps[1].note, 67);
+    CHECK_EQ(a.pattern().tracks[0].steps[3].note, 60);
+
+    h.tap(btn::Down);
+    CHECK_EQ(a.pattern().tracks[0].steps[0].note, 64);
+}

@@ -324,3 +324,55 @@ TEST(fill_counts_a_z_step_as_having_fx) {
         if (where == 2) CHECK_EQ(int(fxAt(p, 2, 0).type), 0);
     }
 }
+
+TEST(nudge_steps_rotates_whole_track_and_preserves_yend_across_slots) {
+    Pattern p;
+    pops::setLength(p, 8);
+    p.tracks[0].steps[0].note = 60;
+    p.tracks[0].steps[0].instrument = 1;
+    p.tracks[0].steps[0].fx[0] = StepFx{uint8_t(ot::FxId::Volume), 80};
+    p.tracks[0].steps[1].note = 62;
+    p.tracks[0].steps[2].note = 64;
+    p.tracks[0].steps[2].fx[0] = StepFx{uint8_t(ot::FxId::Panning), 40};
+    p.tracks[0].steps[3].note = 65;
+    p.tracks[0].steps[3].fx[0] = StepFx{uint8_t(ot::FxId::FilterLfo), 90};
+    p.tracks[0].steps[3].fx[1] = StepFx{uint8_t(ot::FxId::TrackJump), 0};
+    p.tracks[0].steps[5].note = 72;
+
+    SelRect cursor{0, 0, 0, 0};
+    CHECK(pops::nudgeSteps(p, cursor, 1));
+    CHECK_EQ(p.tracks[0].steps[0].note, 65);
+    CHECK_EQ(p.tracks[0].steps[0].fx[0].type, uint8_t(ot::FxId::FilterLfo));
+    CHECK_EQ(p.tracks[0].steps[1].note, 60);
+    CHECK_EQ(p.tracks[0].steps[1].instrument, 1);
+    CHECK_EQ(p.tracks[0].steps[1].fx[0].type, uint8_t(ot::FxId::Volume));
+    CHECK_EQ(p.tracks[0].steps[2].note, 62);
+    CHECK_EQ(p.tracks[0].steps[3].note, 64);
+    CHECK_EQ(p.tracks[0].steps[3].fx[0].type, uint8_t(ot::FxId::Panning));
+    CHECK_EQ(p.tracks[0].steps[3].fx[1].type, uint8_t(ot::FxId::TrackJump));
+    CHECK_EQ(p.tracks[0].steps[3].fx[1].value, 0);
+    CHECK_EQ(p.tracks[0].steps[5].note, 72);
+
+    CHECK(pops::nudgeSteps(p, cursor, -1));
+    CHECK_EQ(p.tracks[0].steps[0].note, 60);
+    CHECK_EQ(p.tracks[0].steps[3].note, 65);
+    CHECK_EQ(p.tracks[0].steps[3].fx[1].type, uint8_t(ot::FxId::TrackJump));
+}
+
+TEST(nudge_steps_selection_and_noop_validation) {
+    Pattern p;
+    pops::setLength(p, 8);
+    p.tracks[1].steps[2].note = 48;
+    p.tracks[1].steps[3].note = 50;
+    p.tracks[1].steps[4].note = 52;
+    SelRect sel{2, 4, 1, 1};
+    CHECK(pops::nudgeSteps(p, sel, -1));
+    CHECK_EQ(p.tracks[1].steps[2].note, 50);
+    CHECK_EQ(p.tracks[1].steps[3].note, 52);
+    CHECK_EQ(p.tracks[1].steps[4].note, 48);
+    CHECK(!pops::nudgeSteps(p, sel, 0));
+    CHECK(!pops::nudgeSteps(p, SelRect{4, 2, 1, 1}, 1));
+    p.tracks[2].steps[0].fx[0] = StepFx{uint8_t(ot::FxId::TrackJump), 0};
+    CHECK(!pops::canNudgeSteps(p, SelRect{0, 0, 2, 2}, 1));
+    CHECK(!pops::nudgeSteps(p, SelRect{0, 0, 2, 2}, 1));
+}

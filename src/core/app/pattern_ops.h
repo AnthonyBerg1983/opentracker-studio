@@ -60,6 +60,10 @@ void stepFxType(Pattern& p, const SelRect& r, int col, int delta);
 int fxOrderIndex(uint8_t type);
 uint8_t fxValueFromPad(uint8_t type, int pad);
 
+// Pattern / Track Nudge (spec 06 §1.12).
+bool canNudgeSteps(const Pattern& p, const SelRect& r, int delta);
+bool nudgeSteps(Pattern& p, const SelRect& r, int delta);
+
 // Fill popup parameters (spec 06 §1.10).
 struct FillParams {
     int16_t where = 0;       // 0..6
