@@ -376,3 +376,33 @@ TEST(nudge_steps_selection_and_noop_validation) {
     CHECK(!pops::canNudgeSteps(p, SelRect{0, 0, 2, 2}, 1));
     CHECK(!pops::nudgeSteps(p, SelRect{0, 0, 2, 2}, 1));
 }
+TEST(fill_modular_generators_all_11_modes) {
+    uint32_t seed = 42;
+    { Pattern p; pops::FillParams f; f.where = 7; f.param[7] = 1; f.type = 1; f.from = 40; f.to = 100;
+      pops::fill(p, rect(0, 15, 0, 2), 2, f, 0, 1, lcg, &seed);
+      CHECK_EQ(p.tracks[0].steps[0].fx[0].value, 100); CHECK_EQ(p.tracks[0].steps[6].fx[0].value, 40);
+      CHECK_EQ(p.tracks[1].steps[8].fx[0].value, 100); CHECK_EQ(p.tracks[2].steps[4].fx[0].value, 100); }
+    { Pattern p; pops::FillParams f; f.where = 10; f.param[10] = 50; f.type = 0; f.from = 60;
+      pops::fill(p, rect(0, 15, 0, 1), 0, f, 0, 1, lcg, &seed);
+      for (int s = 0; s < 16; s += 2) CHECK((p.tracks[0].steps[s].note == 60) != (p.tracks[1].steps[s].note == 60)); }
+    { Pattern p; pops::FillParams f; f.where = 11; f.param[11] = 0; f.type = 0; f.from = 48;
+      pops::fill(p, rect(0, 31, 0, 0), 0, f, 0, 1, lcg, &seed);
+      for (int s = 0; s < 16; ++s) CHECK_EQ(p.tracks[0].steps[s].note, p.tracks[0].steps[s + 16].note); }
+    { Pattern p; p.tracks[0].steps[0].note = 60; p.tracks[0].steps[4].note = 60;
+      pops::FillParams f; f.where = 12; f.param[12] = 2; f.type = 0; f.from = 64;
+      pops::fill(p, rect(0, 15, 0, 2), 0, f, 0, 1, lcg, &seed);
+      CHECK_EQ(p.tracks[1].steps[2].note, 64); CHECK_EQ(p.tracks[2].steps[4].note, 64); }
+    { Pattern p; pops::FillParams f; f.where = 13; f.param[13] = 60; f.type = 0; f.from = 60;
+      pops::fill(p, rect(0, 31, 0, 0), 0, f, 0, 1, lcg, &seed); std::vector<int> hits;
+      for (int s = 0; s < 32; ++s) if (p.tracks[0].steps[s].note == 60) hits.push_back(s);
+      CHECK(hits.size() >= 4); CHECK(hits[1] - hits[0] >= hits[2] - hits[1]); }
+    { Pattern p; pops::FillParams f; f.where = 14; f.param[14] = 0; f.type = 0; f.from = 60;
+      pops::fill(p, rect(0, 15, 0, 0), 0, f, 0, 1, lcg, &seed);
+      CHECK_EQ(p.tracks[0].steps[0].note, 60); CHECK_EQ(p.tracks[0].steps[3].note, kNoteEmpty); CHECK_EQ(p.tracks[0].steps[4].note, 60); }
+    { Pattern p; pops::FillParams f; f.where = 16; f.param[16] = 90; f.type = 0; f.from = 60;
+      pops::fill(p, rect(0, 7, 0, 4), 0, f, 0, 1, lcg, &seed);
+      CHECK_EQ(p.tracks[2].steps[0].note, 60); CHECK_EQ(p.tracks[1].steps[1].note, 60); CHECK_EQ(p.tracks[3].steps[1].note, 60);
+      Pattern d; f.where = 17; f.param[17] = 1; f.type = 0; f.from = 60;
+      pops::fill(d, rect(0, 7, 0, 2), 0, f, 0, 1, lcg, &seed);
+      CHECK_EQ(d.tracks[0].steps[1].note, 60); CHECK_EQ(d.tracks[1].steps[1].note, kNoteEmpty); CHECK_EQ(d.tracks[1].steps[2].note, 60); }
+}

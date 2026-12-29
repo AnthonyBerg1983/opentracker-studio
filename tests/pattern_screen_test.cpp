@@ -947,3 +947,10 @@ TEST(pattern_nudge_rec_up_down_and_undo_in_ui) {
     h.tap(btn::Down);
     CHECK_EQ(a.pattern().tracks[0].steps[0].note, 64);
 }
+TEST(fill_popup_modular_generators_cycle_and_apply) {
+    Harness h; App& a = *h.app; PatternScreen& p = pe(h); pops::setLength(a.pattern(), 16);
+    h.tap(btn::Rec); h.tap(btn::F4); CHECK(p.fillOpen);
+    for (int i = 0; i < 7; ++i) h.tap(btn::F1);
+    CHECK_EQ(int(p.fill[0].where), 7); CHECK_STR(a.ui.bar.label[1].top, "Map");
+    h.tap(btn::F8); CHECK(!p.fillOpen); CHECK_EQ(a.pattern().tracks[0].steps[0].note, 36);
+}

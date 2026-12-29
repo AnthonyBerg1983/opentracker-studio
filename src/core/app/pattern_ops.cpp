@@ -455,72 +455,220 @@ uint8_t fxValueFromPad(uint8_t type, int pad) {
     return uint8_t(std::lround(float(lo) + float(n) * float(pad) / 47.0f));
 }
 
-void fill(Pattern& p, const SelRect& r, int col, const FillParams& f, uint8_t rootNote, uint8_t curInstr,
-          RandFn rnd, void* rndCtx) {
-    // spec 06 §1.10 Apply semantics.
-    if (!validRect(r)) return;
-    const int L = r.rows();
-    auto rand = [&](int lo, int hi) -> int {
-        if (hi <= lo) return lo;
-        return lo + int(rnd(rndCtx) % uint32_t(hi - lo + 1));
-    };
-    auto snap = [&](int n) -> int {
-        int k = 0;
-        while (k < 12 && !isInScale(n + k, rootNote, uint8_t(f.scaleOrFx))) ++k;
-        return clampi(n + (k < 12 ? k : 0), 0, 127);
-    };
-    const int param = f.where >= 4 && f.where <= 6 ? f.param[f.where] : 1;
-    for (int t = r.t0; t <= r.t1; ++t) {
+namespace {
+constexpr uint8_t kGridsNodes[25][3][32] = {
+    {{255,0,0,0,0,0,145,0,0,0,0,0,218,0,0,0,72,0,36,0,182,0,0,0,109,0,0,0,72,0,0,0},
+     {36,0,109,0,0,0,8,0,255,0,0,0,0,0,72,0,0,0,182,0,0,0,36,0,218,0,0,0,145,0,0,0},
+     {170,0,113,0,255,0,56,0,170,0,141,0,198,0,56,0,170,0,113,0,226,0,28,0,170,0,113,0,198,0,85,0}},
+    {{229,0,25,0,102,0,25,0,204,0,25,0,76,0,8,0,255,0,8,0,51,0,25,0,178,0,25,0,153,0,127,0},
+     {28,0,198,0,56,0,56,0,226,0,28,0,141,0,28,0,28,0,170,0,28,0,28,0,255,0,113,0,85,0,85,0},
+     {159,0,159,0,255,0,63,0,159,0,159,0,191,0,31,0,159,0,127,0,255,0,31,0,159,0,127,0,223,0,95,0}},
+    {{255,0,0,0,127,0,0,0,0,0,102,0,0,0,229,0,0,0,178,0,204,0,0,0,76,0,51,0,153,0,25,0},
+     {0,0,127,0,0,0,0,0,255,0,191,0,31,0,63,0,0,0,95,0,0,0,0,0,223,0,0,0,31,0,159,0},
+     {255,0,85,0,148,0,85,0,127,0,85,0,106,0,63,0,212,0,170,0,191,0,170,0,85,0,42,0,233,0,21,0}},
+    {{255,0,212,0,63,0,0,0,106,0,148,0,85,0,127,0,191,0,21,0,233,0,0,0,21,0,170,0,0,0,42,0},
+     {0,0,0,0,141,0,113,0,255,0,198,0,0,0,56,0,0,0,85,0,56,0,28,0,226,0,28,0,170,0,56,0},
+     {255,0,231,0,255,0,208,0,139,0,92,0,115,0,92,0,185,0,69,0,46,0,46,0,162,0,23,0,208,0,46,0}},
+    {{255,0,31,0,63,0,63,0,127,0,95,0,191,0,63,0,223,0,31,0,159,0,63,0,31,0,63,0,95,0,31,0},
+     {8,0,0,0,95,0,63,0,255,0,0,0,127,0,0,0,8,0,0,0,159,0,63,0,255,0,223,0,191,0,31,0},
+     {76,0,25,0,255,0,127,0,153,0,51,0,204,0,102,0,76,0,51,0,229,0,127,0,153,0,51,0,178,0,102,0}},
+    {{255,0,51,0,25,0,76,0,0,0,0,0,102,0,0,0,204,0,229,0,0,0,178,0,0,0,153,0,127,0,8,0},
+     {178,0,127,0,153,0,204,0,255,0,0,0,25,0,76,0,102,0,51,0,0,0,0,0,229,0,25,0,25,0,204,0},
+     {178,0,102,0,255,0,76,0,127,0,76,0,229,0,76,0,153,0,102,0,255,0,25,0,127,0,51,0,204,0,51,0}},
+    {{255,0,0,0,223,0,0,0,31,0,8,0,127,0,0,0,95,0,0,0,159,0,0,0,95,0,63,0,191,0,0,0},
+     {51,0,204,0,0,0,102,0,255,0,127,0,8,0,178,0,25,0,229,0,0,0,76,0,204,0,153,0,51,0,25,0},
+     {255,0,226,0,255,0,255,0,198,0,28,0,141,0,56,0,170,0,56,0,85,0,28,0,170,0,28,0,113,0,56,0}},
+    {{223,0,0,0,63,0,0,0,95,0,0,0,223,0,31,0,255,0,0,0,159,0,0,0,127,0,31,0,191,0,31,0},
+     {0,0,0,0,109,0,0,0,218,0,0,0,182,0,72,0,8,0,36,0,145,0,36,0,255,0,8,0,182,0,72,0},
+     {255,0,72,0,218,0,36,0,218,0,0,0,145,0,0,0,255,0,36,0,182,0,36,0,182,0,0,0,109,0,0,0}},
+    {{255,0,0,0,218,0,0,0,36,0,0,0,218,0,0,0,182,0,109,0,255,0,0,0,0,0,0,0,145,0,72,0},
+     {159,0,0,0,31,0,127,0,255,0,31,0,0,0,95,0,8,0,0,0,191,0,31,0,255,0,31,0,223,0,63,0},
+     {255,0,31,0,63,0,31,0,95,0,31,0,63,0,127,0,159,0,31,0,63,0,31,0,223,0,223,0,191,0,191,0}},
+    {{226,0,28,0,28,0,141,0,8,0,8,0,255,0,8,0,113,0,28,0,198,0,85,0,56,0,198,0,170,0,28,0},
+     {8,0,95,0,8,0,8,0,255,0,63,0,31,0,223,0,8,0,31,0,191,0,8,0,255,0,127,0,127,0,159,0},
+     {115,0,46,0,255,0,185,0,139,0,23,0,208,0,115,0,231,0,69,0,255,0,162,0,139,0,115,0,231,0,92,0}},
+    {{145,0,0,0,0,0,109,0,0,0,0,0,255,0,109,0,72,0,218,0,0,0,0,0,36,0,0,0,182,0,0,0},
+     {0,0,127,0,159,0,127,0,159,0,191,0,223,0,63,0,255,0,95,0,31,0,95,0,31,0,8,0,63,0,8,0},
+     {255,0,0,0,145,0,0,0,182,0,109,0,109,0,109,0,218,0,0,0,72,0,0,0,182,0,72,0,182,0,36,0}},
+    {{255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,255,0,0,0,218,0,72,36,0,0,182,0,0,0,145,109},
+     {0,0,127,0,0,0,42,0,212,0,0,212,0,0,212,0,0,0,0,0,42,0,0,0,255,0,0,0,170,170,127,85},
+     {145,0,109,109,218,109,72,0,145,0,72,0,218,0,109,0,182,0,109,0,255,0,72,0,182,109,36,109,255,109,109,0}},
+    {{255,0,0,0,255,0,191,0,0,0,0,0,95,0,63,0,31,0,0,0,223,0,223,0,0,0,8,0,159,0,127,0},
+     {0,0,85,0,56,0,28,0,255,0,28,0,0,0,226,0,0,0,170,0,56,0,113,0,198,0,0,0,113,0,141,0},
+     {255,0,42,0,233,0,63,0,212,0,85,0,191,0,106,0,191,0,21,0,170,0,8,0,170,0,127,0,148,0,148,0}},
+    {{255,0,0,0,0,0,63,0,191,0,95,0,31,0,223,0,255,0,63,0,95,0,63,0,159,0,0,0,0,0,127,0},
+     {72,0,0,0,0,0,0,0,255,0,0,0,0,0,0,0,72,0,72,0,36,0,8,0,218,0,182,0,145,0,109,0},
+     {255,0,162,0,231,0,162,0,231,0,115,0,208,0,139,0,185,0,92,0,185,0,46,0,162,0,69,0,162,0,23,0}},
+    {{255,0,0,0,51,0,0,0,0,0,0,0,102,0,0,0,204,0,0,0,153,0,0,0,0,0,0,0,51,0,0,0},
+     {0,0,0,0,8,0,36,0,255,0,0,0,182,0,8,0,0,0,0,0,72,0,109,0,145,0,0,0,255,0,218,0},
+     {212,0,8,0,170,0,0,0,127,0,0,0,85,0,8,0,255,0,8,0,170,0,0,0,127,0,0,0,42,0,8,0}},
+    {{255,0,0,0,0,0,0,0,36,0,0,0,182,0,0,0,218,0,0,0,0,0,0,0,72,0,0,0,145,0,109,0},
+     {36,0,36,0,0,0,0,0,255,0,0,0,182,0,0,0,0,0,0,0,0,0,0,109,218,0,0,0,145,0,72,72},
+     {255,0,28,0,226,0,56,0,198,0,0,0,0,0,28,28,170,0,0,0,141,0,0,0,113,0,0,0,85,85,85,85}},
+    {{255,0,0,0,0,0,95,0,0,0,127,0,0,0,0,0,223,0,95,0,63,0,31,0,191,0,0,0,159,0,0,0},
+     {0,0,31,0,255,0,0,0,0,0,95,0,223,0,0,0,0,0,63,0,191,0,0,0,0,0,0,0,159,0,127,0},
+     {141,0,28,0,28,0,28,0,113,0,8,0,8,0,8,0,255,0,0,0,226,0,0,0,198,0,56,0,170,0,85,0}},
+    {{255,0,0,0,8,0,0,0,182,0,0,0,72,0,0,0,218,0,0,0,36,0,0,0,145,0,0,0,109,0,0,0},
+     {0,0,51,25,76,25,25,0,153,0,0,0,127,102,178,0,204,0,0,0,0,0,255,0,0,0,102,0,229,0,76,0},
+     {113,0,0,0,141,0,85,0,0,0,0,0,170,0,0,0,56,28,255,0,0,0,0,0,198,0,0,0,226,0,0,0}},
+    {{255,0,8,0,28,0,28,0,198,0,56,0,56,0,85,0,255,0,85,0,113,0,113,0,226,0,141,0,170,0,141,0},
+     {0,0,0,0,0,0,0,0,255,0,0,0,127,0,0,0,0,0,0,0,0,0,0,0,63,0,0,0,191,0,0,0},
+     {255,0,0,0,255,0,127,0,0,0,85,0,0,0,212,0,0,0,212,0,42,0,170,0,0,0,127,0,0,0,0,0}},
+    {{255,0,0,0,0,0,218,0,182,0,0,0,0,0,145,0,145,0,36,0,0,0,109,0,109,0,0,0,72,0,36,0},
+     {0,0,0,0,109,0,8,0,72,0,0,0,255,0,182,0,0,0,0,0,145,0,8,0,36,0,8,0,218,0,182,0},
+     {255,0,0,0,0,0,226,0,85,0,0,0,141,0,0,0,0,0,0,0,170,0,56,0,198,0,0,0,113,0,28,0}},
+    {{255,0,0,0,113,0,0,0,198,0,56,0,85,0,28,0,255,0,0,0,226,0,0,0,170,0,0,0,141,0,0,0},
+     {0,0,0,0,0,0,0,0,255,0,145,0,109,0,218,0,36,0,182,0,72,0,72,0,255,0,0,0,0,0,109,0},
+     {36,0,36,0,145,0,0,0,72,0,72,0,182,0,0,0,72,0,72,0,218,0,0,0,109,0,109,0,255,0,0,0}},
+    {{255,0,0,0,218,0,0,0,145,0,0,0,36,0,0,0,218,0,0,0,36,0,0,0,182,0,72,0,0,0,109,0},
+     {0,0,0,0,8,0,0,0,255,0,85,0,212,0,42,0,0,0,0,0,8,0,0,0,85,0,170,0,127,0,42,0},
+     {109,0,109,0,255,0,0,0,72,0,72,0,218,0,0,0,145,0,182,0,255,0,0,0,36,0,36,0,218,0,8,0}},
+    {{255,0,0,0,42,0,0,0,212,0,0,0,8,0,212,0,170,0,0,0,85,0,0,0,212,0,8,0,127,0,8,0},
+     {255,0,85,0,0,0,0,0,226,0,85,0,0,0,198,0,0,0,141,0,56,0,0,0,170,0,28,0,0,0,113,0},
+     {113,0,56,0,255,0,0,0,85,0,56,0,226,0,0,0,0,0,170,0,0,0,141,0,28,0,28,0,198,0,28,0}},
+    {{255,0,0,0,229,0,0,0,204,0,204,0,0,0,76,0,178,0,153,0,51,0,178,0,178,0,127,0,102,51,51,25},
+     {0,0,0,0,0,0,0,31,0,0,0,0,255,0,0,31,0,0,8,0,0,0,191,159,127,95,95,0,223,0,63,0},
+     {255,0,255,0,204,204,204,204,0,0,51,51,51,51,0,0,204,0,204,0,153,153,153,153,153,0,0,0,102,102,102,102}},
+    {{170,0,0,0,0,255,0,0,198,0,0,0,0,28,0,0,141,0,0,0,0,226,0,0,56,0,0,113,0,85,0,0},
+     {255,0,0,0,0,113,0,0,85,0,0,0,0,226,0,0,141,0,0,8,0,170,56,56,198,0,0,56,0,141,28,0},
+     {255,0,0,0,0,191,0,0,159,0,0,0,0,223,0,0,95,0,0,0,0,63,0,0,127,0,0,0,0,31,0,0}}
+};
+bool isPrime1Based(int n) {
+    if (n < 2) return false; if (n == 2 || n == 3) return true; if ((n & 1) == 0 || (n % 3) == 0) return false;
+    for (int i = 5; i * i <= n; i += 6) if (n % i == 0 || n % (i + 2) == 0) return false;
+    return true;
+}
+bool isFib1Based(int n) {
+    if (n <= 0) return false; int a = 1, b = 1; while (a < n) { int c = a + b; a = b; b = c; } return a == n;
+}
+void generateGrids(uint16_t* hitMask, uint16_t* accentMask, int L, int numTracks, int where, int param) {
+    const int baseCh = where - 7, nodeIdx = clampi(param - 1, 0, 24);
+    for (int ti = 0; ti < numTracks; ++ti) {
+        const int ch = (numTracks >= 3) ? ((baseCh + ti) % 3) : baseCh;
+        const uint8_t* steps32 = kGridsNodes[nodeIdx][ch];
         for (int row = 0; row < L; ++row) {
-            Step& st = p.tracks[t].steps[r.s0 + row];
-            bool sel = false;
+            const uint8_t w = steps32[row & 31];
+            if (w > 0) { hitMask[row] |= uint16_t(1u << ti); if (w >= 192) accentMask[row] |= uint16_t(1u << ti); }
+        }
+    }
+}
+void generateBernoulli(uint16_t* hitMask, const Pattern& p, const SelRect& r, int col, int L, int numTracks, int param, RandFn rnd, void* rndCtx) {
+    const int prob = clampi(param, 1, 99); bool hasSrc = false;
+    for (int row = 0; row < L; ++row) {
+        const Step& src = p.tracks[r.t0].steps[r.s0 + row];
+        if ((col == 0) ? (src.note >= 0) : (src.note >= 0 || src.fx[0].used() || src.fx[1].used())) { hasSrc = true; break; }
+    }
+    for (int row = 0; row < L; ++row) {
+        const Step& src = p.tracks[r.t0].steps[r.s0 + row];
+        const bool pulse = hasSrc ? ((col == 0) ? (src.note >= 0) : (src.note >= 0 || src.fx[0].used() || src.fx[1].used())) : ((row % 2) == 0);
+        if (!pulse) continue;
+        if (int(rnd(rndCtx) % 100u) < prob) hitMask[row] |= 1u;
+        else if (numTracks > 1) hitMask[row] |= uint16_t(1u << (1 + int(rnd(rndCtx) % uint32_t(numTracks - 1))));
+    }
+}
+void generateTuring(uint16_t* hitMask, int L, int numTracks, int param, RandFn rnd, void* rndCtx) {
+    const int mut = clampi(param, 0, 100);
+    for (int ti = 0; ti < numTracks; ++ti) {
+        uint16_t reg = uint16_t(rnd(rndCtx) & 0xFFFFu); if (reg == 0) reg = 0xA55Au;
+        for (int row = 0; row < L; ++row) {
+            const uint16_t outBit = reg & 1u; if (outBit) hitMask[row] |= uint16_t(1u << ti);
+            uint16_t fb = outBit; if (mut > 0 && int(rnd(rndCtx) % 100u) < mut) fb ^= 1u;
+            reg = uint16_t((reg >> 1) | (fb << 15));
+        }
+    }
+}
+void generateShiftRegister(uint16_t* hitMask, const Pattern& p, const SelRect& r, int col, int L, int numTracks, int param) {
+    const int offset = clampi(param, 1, 8);
+    for (int row = 0; row < L; ++row) {
+        const Step& src = p.tracks[r.t0].steps[r.s0 + row];
+        if (!((col == 0) ? (src.note >= 0) : (src.note >= 0 || src.fx[0].used() || src.fx[1].used()))) continue;
+        if (numTracks == 1) { if (row + offset < L) hitMask[row + offset] |= 1u; }
+        else for (int ti = 0; ti < numTracks; ++ti) if (row + ti * offset < L) hitMask[row + ti * offset] |= uint16_t(1u << ti);
+    }
+}
+void generateBounce(uint16_t* hitMask, int L, int numTracks, int param) {
+    const float decay = float(clampi(param, 10, 95)) * 0.01f;
+    float pos = 0.0f, interval = L > 4 ? (float(L) / 3.0f) : 2.0f; if (interval < 2.0f) interval = 2.0f;
+    int bounceIdx = 0, lastStep = -1;
+    while (true) {
+        int step = int(std::lround(pos)); if (step <= lastStep) step = lastStep + 1; if (step >= L) break;
+        lastStep = step; hitMask[step] |= uint16_t(1u << (bounceIdx % numTracks));
+        pos += interval; interval *= decay; if (interval < 1.0f) interval = 1.0f; ++bounceIdx;
+    }
+}
+void generateFibPrime(uint16_t* hitMask, int L, int numTracks, bool fib, int param) {
+    const int baseOff = clampi(param, 0, 15);
+    for (int ti = 0; ti < numTracks; ++ti) for (int row = 0; row < L; ++row)
+        if (fib ? isFib1Based(row + 1 + baseOff + ti) : isPrime1Based(row + 1 + baseOff + ti)) hitMask[row] |= uint16_t(1u << ti);
+}
+void generateAutomata(uint16_t* hitMask, int L, int numTracks, int param) {
+    const uint8_t rule = uint8_t(clampi(param, 0, 255)); uint16_t state = uint16_t(1u << (numTracks / 2));
+    for (int row = 0; row < L; ++row) {
+        hitMask[row] = state; uint16_t next = 0;
+        for (int ti = 0; ti < numTracks; ++ti) {
+            const uint8_t nb = uint8_t((((uint32_t(state) >> ((ti + numTracks - 1) % numTracks)) & 1u) << 2) | (((uint32_t(state) >> ti) & 1u) << 1) | ((uint32_t(state) >> ((ti + 1) % numTracks)) & 1u));
+            if ((rule >> nb) & 1u) next |= uint16_t(1u << ti);
+        }
+        state = next;
+    }
+}
+void generateClockDivider(uint16_t* hitMask, int L, int numTracks, int param) {
+    const int mode = clampi(param, 1, 3);
+    static constexpr int kBin[8] = {1, 2, 4, 8, 16, 32, 64, 128}, kPrime[8] = {2, 3, 5, 7, 11, 13, 17, 19};
+    for (int row = 0; row < L; ++row) {
+        const int rot = (mode == 3 && numTracks > 1) ? ((row / 4) % numTracks) : 0;
+        for (int ti = 0; ti < numTracks; ++ti) {
+            const int div = (mode == 2) ? kPrime[(ti + rot) & 7] : kBin[(ti + rot) & 7];
+            if (div > 0 && (row % div) == 0) hitMask[row] |= uint16_t(1u << ti);
+        }
+    }
+}
+}  // namespace
+void fill(Pattern& p, const SelRect& r, int col, const FillParams& f, uint8_t rootNote, uint8_t curInstr, RandFn rnd, void* rndCtx) {
+    if (!validRect(r)) return;
+    const int L = r.rows(), numTracks = r.t1 - r.t0 + 1;
+    auto rand = [&](int lo, int hi) -> int { return hi <= lo ? lo : lo + int(rnd(rndCtx) % uint32_t(hi - lo + 1)); };
+    auto snap = [&](int n) -> int { int k = 0; while (k < 12 && !isInScale(n + k, rootNote, uint8_t(f.scaleOrFx))) ++k; return clampi(n + (k < 12 ? k : 0), 0, 127); };
+    const int param = (f.where >= 4 && f.where < kFillWhereCount) ? f.param[f.where] : 1;
+    uint16_t hitMask[kStepCount] = {}, accentMask[kStepCount] = {};
+    switch (f.where) {
+        case 7: case 8: case 9: generateGrids(hitMask, accentMask, L, numTracks, f.where, param); break;
+        case 10: generateBernoulli(hitMask, p, r, col, L, numTracks, param, rnd, rndCtx); break;
+        case 11: generateTuring(hitMask, L, numTracks, param, rnd, rndCtx); break;
+        case 12: generateShiftRegister(hitMask, p, r, col, L, numTracks, param); break;
+        case 13: generateBounce(hitMask, L, numTracks, param); break;
+        case 14: case 15: generateFibPrime(hitMask, L, numTracks, f.where == 14, param); break;
+        case 16: generateAutomata(hitMask, L, numTracks, param); break;
+        case 17: generateClockDivider(hitMask, L, numTracks, param); break;
+        default: break;
+    }
+    for (int t = r.t0; t <= r.t1; ++t) {
+        const int ti = t - r.t0;
+        for (int row = 0; row < L; ++row) {
+            Step& st = p.tracks[t].steps[r.s0 + row]; bool sel = false;
             switch (f.where) {
-                case 0: sel = st.note >= 0; break;
-                case 1: sel = st.note < 0; break;
-                case 2: sel = st.fx[0].used() || st.fx[1].used(); break;
-                case 3: sel = !st.fx[0].used() && !st.fx[1].used(); break;
-                case 4: sel = int(rnd(rndCtx) % 128) < param; break;
-                case 5: sel = param > 0 && row % param == 0; break;
-                case 6: {
-                    const int e = param > 0 ? param : 1;
-                    const float sp = float(L) / float(e);
-                    const float q = std::round(float(row) / sp) * sp;
-                    sel = std::fabs(q - float(row)) <= 0.5f;
-                    break;
-                }
-                default: break;
+                case 0: sel = st.note >= 0; break; case 1: sel = st.note < 0; break;
+                case 2: sel = st.fx[0].used() || st.fx[1].used(); break; case 3: sel = !st.fx[0].used() && !st.fx[1].used(); break;
+                case 4: sel = int(rnd(rndCtx) % 128) < param; break; case 5: sel = param > 0 && row % param == 0; break;
+                case 6: { const int e = param > 0 ? param : 1; const float sp = float(L) / float(e); sel = std::fabs(std::round(float(row) / sp) * sp - float(row)) <= 0.5f; break; }
+                default: sel = ((hitMask[row] >> ti) & 1u) != 0; break;
             }
             if (!sel) continue;
-            int v;
-            if (f.type == 0) v = f.from;
-            else if (f.type == 1) v = L > 1 ? f.from + (f.to - f.from) * row / (L - 1) : f.from;
-            else v = rand(f.from < f.to ? f.from : f.to, f.from < f.to ? f.to : f.from);
+            int v = (f.type == 0) ? f.from : (f.type == 1 ? ((f.where >= 7 && f.where <= 9) ? (((accentMask[row] >> ti) & 1u) ? f.to : f.from) : (L > 1 ? f.from + (f.to - f.from) * row / (L - 1) : f.from)) : rand(f.from < f.to ? f.from : f.to, f.from < f.to ? f.to : f.from));
             if (col == 0) {
                 int n = snap(v);
-                if (f.type == 2) {
-                    for (int tries = 0; tries < 100 && !isInScale(n, rootNote, uint8_t(f.scaleOrFx)); ++tries)
-                        n = rand(f.from < f.to ? f.from : f.to, f.from < f.to ? f.to : f.from);
-                }
-                if (st.note < 0) st.instrument = mapInstrument(t, curInstr);
-                st.note = int8_t(clampi(n, 0, 127));
+                if (f.type == 2) for (int tries = 0; tries < 100 && !isInScale(n, rootNote, uint8_t(f.scaleOrFx)); ++tries) n = rand(f.from < f.to ? f.from : f.to, f.from < f.to ? f.to : f.from);
+                if (st.note < 0) st.instrument = mapInstrument(t, curInstr); st.note = int8_t(clampi(n, 0, 127));
             } else if (col == 1) {
                 const uint8_t ins = mapInstrument(t, clampi(v, 0, kInstrumentCount - 1));
-                if (st.note < 0 && isSampleInstrument(ins)) st.note = 60;
-                st.instrument = ins;
+                if (st.note < 0 && isSampleInstrument(ins)) st.note = 60; st.instrument = ins;
             } else {
                 StepFx& fx = st.fx[fxSlotForColumn(col)];
-                uint8_t type;
-                if (f.scaleOrFx < 0) {
-                    type = kFxMenuOrder[rand(2, kFxCount - 2)];   // a type of the Fx Type list after None and Off
-                } else {
-                    type = kFxMenuOrder[clampi(f.scaleOrFx, 0, kFxCount - 1)];   // spec 06 §1.10: index 0 = None
-                }
-                fx.type = type;
-                fx.value = uint8_t(clampi(v, seq::fxMin(type), seq::fxMax(type)));
+                uint8_t type = (f.scaleOrFx < 0) ? kFxMenuOrder[rand(2, kFxCount - 2)] : kFxMenuOrder[clampi(f.scaleOrFx, 0, kFxCount - 1)];
+                fx.type = type; fx.value = uint8_t(clampi(v, seq::fxMin(type), seq::fxMax(type)));
             }
         }
     }
 }
-
 }  // namespace pops
 }  // namespace ot

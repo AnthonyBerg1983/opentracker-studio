@@ -65,9 +65,10 @@ bool canNudgeSteps(const Pattern& p, const SelRect& r, int delta);
 bool nudgeSteps(Pattern& p, const SelRect& r, int delta);
 
 // Fill popup parameters (spec 06 §1.10).
+constexpr int kFillWhereCount = 18;
 struct FillParams {
-    int16_t where = 0;       // 0..6
-    int16_t param[7] = {1, 1, 1, 1, 16, 4, 4};   // per where (density / N / events)
+    int16_t where = 0;       // 0..17
+    int16_t param[kFillWhereCount] = {1, 1, 1, 1, 16, 4, 4, 1, 1, 1, 70, 15, 1, 70, 0, 0, 30, 1};
     int16_t scaleOrFx = 0;   // note: scale; fx: ordered index, -1 = random
     int16_t type = 0;        // 0 constant, 1 from->to, 2 random
     int16_t from = 60;
