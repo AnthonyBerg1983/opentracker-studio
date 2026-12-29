@@ -12,7 +12,7 @@ In standard tracker playback, all 16 tracks advance forward together at 48 micro
 
 * **Master Clock Invariance:** Song-mode pattern boundaries (`masterPos_`) and outgoing/incoming MIDI Clock (`0xF8`) stay strictly locked to your project BPM and base pattern length.
 * **Per-Track Independence:** Each of the 16 tracks maintains its own step cursor, clock rate (`stepMicros`), and active direction (`W`).
-* **Visual Playhead Feedback:** During playback, the Pattern screen highlighted playhead bar tracks the live step position of whichever track your editing cursor is currently focused on.
+* **Multi-Track Visual Playheads:** During playback, all visible tracks display their own live step playhead simultaneously—the focused track shows the full shaded trough while neighboring visible tracks display a crisp step-bar indicator so you can see every track's polymeter, direction, and clock rate at once.
 
 ---
 

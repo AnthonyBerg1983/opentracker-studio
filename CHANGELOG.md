@@ -2,6 +2,30 @@
 
 All notable changes to **OpenTracker Studio** are documented in this file.
 
+## - 2026-12-29
+
+### MIDI TX Priority Hardening, Atomic Transactions & EEPROM `v6` Persistence Fix
+
+### Fixed
+- **EEPROM `v6` Per-Channel Persistence (`Config::fromExt`):**
+  - Fixed payload-length bounds checks (`n >= 30` / `n >= 34` instead of total record size) so per-channel `MIDI TX priority` configurations (`CH1`–`CH16`) persist and reload reliably across reboots.
+  - Reconciled `midiTxPriority` in `Config::sanitize()` and `Config::fromExt()` when all 16 channels share a uniform priority mode.
+- **DIN UART Budget-Aware Scheduling (`MidiTxQueue::pumpDin`):**
+  - Gated new transaction selection on remaining per-tier UART pacing budgets (`hiRoom > 0` / `loRoom > 0`) so an exhausted high-priority pacing window no longer strands eligible low-priority CC/SysEx traffic.
+- **DIN Outstanding-Byte Idle Accounting (`retireDinOutstandingState`):**
+  - Reset the DIN UART completion timestamp reference (`dinOutstandingAtUs_`) whenever the outstanding byte queue drains to empty, preventing stale idle elapsed times from prematurely retiring new bursts and ensuring wraparound-safe `micros()` tracking.
+
+### Added
+- **Per-Track Pattern Playheads (`PatternScreen::drawGridVertical`):**
+  - Displays independent real-time playhead indicators across all visible tracks simultaneously during playback—drawing the full shaded trough on the focused track and batched 1 px step-bar indicators across neighboring tracks within FT81x `RAM_DL` limits.
+- **Explicit Transaction Ordering Policies (`MidiTxPolicy::kAtomic` & `kSplittable`):**
+  - Added `MidiTxPolicy::kAtomic` (default) to preserve complete message ordering across multi-packet transactions (using highest constituent urgency while still interleaving System Real-Time `0xF8`–`0xFF` bytes at legal byte boundaries) and `MidiTxPolicy::kSplittable` when cross-tier reordering is explicitly requested.
+  - Enforced two-phase all-or-nothing queue admission and explicit MIDI status-byte framing validation (`>= 0x80`), rejecting unframed running-status payloads before queue insertion.
+- **Diagnostics & Regression Coverage:**
+  - Added `rtPreemptCount`, `atomicAccepted`, `splittableAccepted`, `mixedPriorityCount`, `admissionFailCount`, `sysexContinuationCount`, and `invalidFramingCount` counters to `MidiTxQueue`, plus end-to-end boot/apply/reboot 16-channel tests and a 10-case `DIN` + `USB` wire-order test matrix.
+
+---
+
 ## - 2026-12-27
 
 ### Per-Track Polymetric & Generative Sequencer (`Y`, `W`, `K`)

@@ -115,7 +115,8 @@ bool MidiPorts::send(MidiPortId port, const uint8_t* data, uint32_t len) {
     return ok;
 }
 
-bool MidiPorts::sendTransaction(MidiPortId port, const uint8_t* data, uint32_t len) {
+bool MidiPorts::sendTransaction(MidiPortId port, const uint8_t* data, uint32_t len,
+                                MidiTxPolicy policy) {
     if (port != MidiPortId::kDin && port != MidiPortId::kUsb) return false;
     if (!data || len == 0) return false;
     if (port == MidiPortId::kUsb && !usb_configuration) return false;
@@ -123,7 +124,7 @@ bool MidiPorts::sendTransaction(MidiPortId port, const uint8_t* data, uint32_t l
     const uint32_t now = micros();
     uint32_t primask;
     __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(primask)::"memory");
-    const bool ok = q.pushTransaction(data, len, now);
+    const bool ok = q.pushTransaction(data, len, now, policy);
     if (!ok) { /* pushTransaction updates its tier drop counter */ }
     __asm__ volatile("msr primask, %0" ::"r"(primask) : "memory");
     return ok;
@@ -135,18 +136,7 @@ void MidiPorts::pumpDin() {
     uint32_t primask;
     __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(primask)::"memory");
     MidiTxQueue& d = txq_[0];
-    if (dinOutstandingAtUs_ == 0) dinOutstandingAtUs_ = now;
-    const int32_t elapsed = int32_t(now - dinOutstandingAtUs_);
-    if (elapsed > 0) {
-        const uint32_t completed = uint32_t(elapsed) / kDinByteUs;
-        for (uint32_t i = 0; i < completed && dinOutstandingTail_ != dinOutstandingHead_; ++i) {
-            const uint8_t kind = dinOutstandingKind_[dinOutstandingTail_ & (kDinOutstandingSize - 1)];
-            dinOutstandingTail_ = dinOutstandingTail_ + 1;
-            if (kind) dinOutstandingHi_--;
-            else dinOutstandingLo_--;
-        }
-        if (completed) dinOutstandingAtUs_ = dinOutstandingAtUs_ + completed * kDinByteUs;
-    }
+    retireDinOutstanding(now);
     if (d.hiUsed() || d.loUsed()) {
         // Only what the UART ring has room for: Serial5.write() never waits.
         // The bytes still in the ring go out first (320 us each at 31250 Bd).

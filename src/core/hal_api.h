@@ -390,6 +390,12 @@ public:
 // IMidiPort -- raw MIDI byte streams on the DIN and USB-device ports.
 // ---------------------------------------------------------------------------
 enum class MidiPortId : uint8_t { kDin = 0, kUsb = 1 };
+// Atomic uses the highest urgency found in the bundle and preserves its full
+// byte order. Splittable permits independently classified segments to reorder.
+enum class MidiTxPolicy : uint8_t {
+    kAtomic = 0,
+    kSplittable = 1,
+};
 
 class IMidiPort {
 public:
@@ -398,7 +404,8 @@ public:
         (void)globalMode;
         (void)channelPriority;
     }
-    virtual bool sendTransaction(MidiPortId port, const uint8_t* data, uint32_t len) {
+    virtual bool sendTransaction(MidiPortId port, const uint8_t* data, uint32_t len,
+                                 MidiTxPolicy = MidiTxPolicy::kAtomic) {
         return send(port, data, len);
     }
     // Queue bytes for output. Returns false if they do not fit (nothing sent).

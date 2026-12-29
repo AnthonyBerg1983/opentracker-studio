@@ -25,7 +25,8 @@ public:
     // Safe from any context incl. the audio DMA ISR (App::preBlock -> sequencer ->
     // engine MIDI out): only copies into a queue. false + drop count on overflow.
     bool send(MidiPortId port, const uint8_t* data, uint32_t len) override;
-    bool sendTransaction(MidiPortId port, const uint8_t* data, uint32_t len) override;
+    bool sendTransaction(MidiPortId port, const uint8_t* data, uint32_t len,
+                         MidiTxPolicy policy = MidiTxPolicy::kAtomic) override;
     uint32_t dropped() const { return dropped_ + txq_[0].dropped() + txq_[1].dropped(); }
     uint32_t receive(MidiPortId port, uint8_t* dst, uint32_t cap) override;
 
@@ -33,6 +34,38 @@ private:
     // Raw byte stream -> USB-MIDI event packets (USB Device Class for MIDI 1.0 §4).
     void usbEncode(uint8_t b);
     void usbEmit(uint8_t cin, uint8_t b0, uint8_t b1, uint8_t b2);
+
+    template <class Count>
+    static void retireDinOutstandingState(
+        uint32_t now, uint32_t& atUs, uint32_t& head, uint32_t& tail,
+        uint8_t* kinds, uint32_t size, Count& high, Count& low,
+        uint32_t byteUs) {
+        if (atUs == 0) atUs = now;
+        if (tail == head) {
+            atUs = now;
+        } else {
+            const int32_t elapsed = int32_t(now - atUs);
+            if (elapsed > 0) {
+                const uint32_t completed = uint32_t(elapsed) / byteUs;
+                for (uint32_t i = 0;
+                     i < completed && tail != head; ++i) {
+                    const uint8_t kind = kinds[tail & (size - 1)];
+                    tail = tail + 1;
+                    if (kind) --high;
+                    else --low;
+                }
+                if (tail == head) atUs = now;
+                else if (completed) atUs = atUs + completed * byteUs;
+            }
+        }
+    }
+
+    void retireDinOutstanding(uint32_t now) {
+        retireDinOutstandingState(now, dinOutstandingAtUs_, dinOutstandingHead_,
+                                  dinOutstandingTail_, dinOutstandingKind_,
+                                  kDinOutstandingSize, dinOutstandingHi_,
+                                  dinOutstandingLo_, kDinByteUs);
+    }
 
     uint8_t txStatus_ = 0;      // running status of the stream being encoded
     uint8_t txBuf_[3] = {};
@@ -47,6 +80,8 @@ private:
     volatile uint32_t dropped_ = 0;
     static constexpr uint32_t kLoUartMaxAhead = 10;
     static constexpr uint32_t kHiUartMaxAhead = 24;
+    static_assert(kLoUartMaxAhead + kHiUartMaxAhead <= 64,
+                  "lastKinds buffer too small");
     volatile uint32_t dinOutstandingLo_ = 0;
     volatile uint32_t dinOutstandingHi_ = 0;
     uint32_t dinOutstandingAtUs_ = 0;

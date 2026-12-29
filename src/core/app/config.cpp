@@ -155,6 +155,8 @@ void Config::sanitize() {
     clampField<uint8_t>(noteNames, 2, 0);
     clampField<uint8_t>(padLayout, 1, 0);
     clampField<uint8_t>(midiTxPriority, 3, 0);
+    const uint8_t ch0 = uint8_t(midiTxChannelPrio & 0x03u);
+    if (midiTxChannelPrio == 0x55555555u * uint32_t(ch0)) midiTxPriority = ch0;
     themeFile[sizeof(themeFile) - 1] = 0;
     if (themeFile[0] && !themeNameValid(themeFile)) std::memset(themeFile, 0, sizeof(themeFile));
     validateImage(image);
@@ -219,9 +221,11 @@ bool Config::fromExt(const uint8_t* in, uint32_t len) {
     }
     padLayout = (n >= 28 && in[32] <= 1) ? in[32] : 0;
     noteNames = (n >= 29 && in[33] <= 2) ? in[33] : 0;
-    midiTxPriority = n >= 35 && in[34] <= 3 ? in[34] : 0;
-    midiTxChannelPrio = n >= 39 ? rd32(in + 35) : 0;
+    midiTxPriority = n >= 30 && in[34] <= 3 ? in[34] : 0;
+    midiTxChannelPrio = n >= 34 ? rd32(in + 35) : 0;
     midiTxPriority &= 0x03u;
+    const uint8_t ch0 = uint8_t(midiTxChannelPrio & 0x03u);
+    if (midiTxChannelPrio == 0x55555555u * uint32_t(ch0)) midiTxPriority = ch0;
     return true;
 }
 

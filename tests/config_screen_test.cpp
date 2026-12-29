@@ -10,6 +10,7 @@
 
 #include "ui/config_help.h"
 #include "ui/screens.h"
+#include "hal/midi_txq.h"
 
 using namespace ot;
 
@@ -83,6 +84,74 @@ TEST(unified_midi_tx_priority_apply_and_cancel) {
     h.tap(btn::F7);
     CHECK_EQ(a.cfg.midiTxPriority, 1u);
     CHECK_EQ(a.cfg.midiTxChannelPrio, 0x55555555u);
+}
+
+TEST(runtime_config_applies_16ch_and_survives_reboot) {
+    FakeNvStore nv;
+    Config saved;
+    uint32_t channels = 0;
+    for (uint8_t ch = 0; ch < 16; ++ch)
+        channels |= uint32_t((ch + 1) & 3) << (ch * 2);
+    saved.midiTxPriority = 3;
+    saved.midiTxChannelPrio = channels;
+    CHECK(saved.save(nv));
+
+    Harness h(false);
+    h.app->setNvStore(&nv);
+    CHECK(h.app->boot());
+    CHECK_EQ(h.midi.txPriorityGlobal, 3u);
+    CHECK_EQ(h.midi.txPriorityChannels, channels);
+    for (uint8_t ch = 1; ch <= 16; ++ch)
+        CHECK_EQ(h.midi.txPriorityChannels >> ((ch - 1) * 2) & 3, uint32_t(ch & 3));
+
+    h.tap(btn::Config);
+    h.tap(btn::Down);
+    h.tap(btn::Down);
+    ConfigScreen& c = cfgScreen(h);
+    c.option = 11;
+    h.tap(btn::Right);
+    CHECK_EQ(c.option, 11);
+    h.tap(btn::F8);
+    for (int i = 0; i < 8; ++i) h.tap(btn::Down);
+    h.tap(btn::F2);
+    h.tap(btn::F8);
+    const uint32_t changed = (channels & ~(3u << 14)) |
+                             (uint32_t(((channels >> 14) + 1) & 3) << 14);
+    CHECK_EQ(h.app->cfg.midiTxChannelPrio, changed);
+    CHECK_EQ(h.midi.txPriorityChannels, changed);
+    CHECK(h.app->saveConfig());
+
+    Harness reboot(false);
+    reboot.app->setNvStore(&nv);
+    CHECK(reboot.app->boot());
+    CHECK_EQ(reboot.app->cfg.midiTxChannelPrio, changed);
+    CHECK_EQ(reboot.midi.txPriorityChannels, changed);
+    ot::hal::MidiTxQueue q;
+    q.globalPriority = reboot.midi.txPriorityGlobal;
+    q.channelPriority = reboot.midi.txPriorityChannels;
+    const uint8_t ch8[] = {0x97, 60, 100};
+    const uint8_t ch16[] = {0x9F, 61, 100};
+    CHECK(q.pushTransaction(ch8, sizeof ch8, 0));
+    CHECK(q.pushTransaction(ch16, sizeof ch16, 0));
+    std::vector<uint8_t> wire;
+    q.pump(6, 0, [&](uint8_t b) { wire.push_back(b); });
+    CHECK(wire == std::vector<uint8_t>({
+        0x9F, 61, 100, 0x97, 60, 100,
+    }));
+}
+
+TEST(config_sanitizes_uniform_channel_priority_summary) {
+    Config c;
+    c.midiTxPriority = 3;
+    c.midiTxChannelPrio = 0xaaaaaaaa;
+    c.sanitize();
+    CHECK_EQ(c.midiTxPriority, 2u);
+    uint8_t ext[Config::kExtSize] = {};
+    c.midiTxPriority = 0;
+    c.toExt(ext);
+    c.midiTxPriority = 3;
+    CHECK(c.fromExt(ext, sizeof ext));
+    CHECK_EQ(c.midiTxPriority, 2u);
 }
 
 TEST(config_brightness_applies_backlight) {

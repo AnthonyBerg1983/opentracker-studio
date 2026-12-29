@@ -113,9 +113,10 @@ inline void routeMidi(IMidiPort& port, uint8_t portMask, const uint8_t* bytes, u
 }
 
 inline void routeMidiTransaction(IMidiPort& port, uint8_t portMask,
-                                 const uint8_t* bytes, uint8_t len) {
-    if (portMask & kMidiPortA) port.sendTransaction(MidiPortId::kUsb, bytes, len);
-    if (portMask & kMidiPortB) port.sendTransaction(MidiPortId::kDin, bytes, len);
+                                 const uint8_t* bytes, uint8_t len,
+                                 MidiTxPolicy policy = MidiTxPolicy::kAtomic) {
+    if (portMask & kMidiPortA) port.sendTransaction(MidiPortId::kUsb, bytes, len, policy);
+    if (portMask & kMidiPortB) port.sendTransaction(MidiPortId::kDin, bytes, len, policy);
 }
 
 class ISequencerHost {
