@@ -954,3 +954,78 @@ TEST(fill_popup_modular_generators_cycle_and_apply) {
     CHECK_EQ(int(p.fill[0].where), 7); CHECK_STR(a.ui.bar.label[1].top, "Map");
     h.tap(btn::F8); CHECK(!p.fillOpen); CHECK_EQ(a.pattern().tracks[0].steps[0].note, 36);
 }
+
+TEST(fill_popup_all_generator_parameters_and_prime_undo) {
+    Harness h;
+    App& a = *h.app;
+    PatternScreen& p = pe(h);
+    pops::setLength(a.pattern(), 16);
+    h.down(btn::Shift);
+    for (int i = 0; i < 11; ++i) h.tap(btn::Down);
+    h.up(btn::Shift);
+    CHECK_EQ(p.target().s0, 0);
+    CHECK_EQ(p.target().s1, 11);
+    h.tap(btn::Rec);
+    h.tap(btn::F4);
+    CHECK(p.fillOpen);
+    const char* labels[] = {"Map", "Map", "Map", "Prob", "Mutate", "Offset",
+                            "Decay", "Offset", "Offset", "Rule", "Mode"};
+    for (int i = 0; i < 18; ++i) {
+        CHECK_EQ(p.fill[0].where, i);
+        if (i >= 7) CHECK_STR(a.ui.bar.label[1].top, labels[i - 7]);
+        h.tap(btn::F1);
+    }
+    CHECK_EQ(p.fill[0].where, 0);
+    h.pad(15);
+    CHECK_EQ(p.fill[0].where, 15);
+    h.tap(btn::F8);
+    CHECK(!p.fillOpen);
+    for (int row = 0; row < 12; ++row) {
+        const bool prime = row == 1 || row == 2 || row == 4 || row == 6 || row == 10;
+        CHECK_EQ(a.pattern().tracks[0].steps[row].note, prime ? 36 : kNoteEmpty);
+    }
+    CHECK(a.undoEdit());
+    for (int row = 0; row < 12; ++row) CHECK_EQ(a.pattern().tracks[0].steps[row].note, kNoteEmpty);
+}
+
+TEST(pattern_nudge_yend_both_fx_slots_and_undo_in_ui) {
+    Harness h;
+    App& a = *h.app;
+    pops::setLength(a.pattern(), 8);
+    Track& t = a.pattern().tracks[0];
+    t.steps[3].note = 55;
+    t.steps[3].fx[0] = StepFx{uint8_t(FxId::Volume), 70};
+    t.steps[3].fx[1] = StepFx{uint8_t(FxId::TrackJump), 0};
+    t.steps[2].note = 52;
+    t.steps[2].fx[0] = StepFx{uint8_t(FxId::Panning), 20};
+    t.steps[2].fx[1] = StepFx{uint8_t(FxId::Tune), 12};
+
+    h.down(btn::Rec);
+    h.tap(btn::Down);
+    h.up(btn::Rec);
+    CHECK_EQ(t.steps[0].note, 55);
+    CHECK_EQ(t.steps[0].fx[0].type, uint8_t(FxId::Volume));
+    CHECK_EQ(t.steps[0].fx[0].value, 70);
+    CHECK_EQ(t.steps[0].fx[1].type, uint8_t(FxId::Panning));
+    CHECK_EQ(t.steps[0].fx[1].value, 20);
+    CHECK_EQ(t.steps[3].note, 52);
+    CHECK_EQ(t.steps[3].fx[0].type, uint8_t(FxId::TrackJump));
+    CHECK_EQ(t.steps[3].fx[0].value, 0);
+    CHECK_EQ(t.steps[3].fx[1].type, uint8_t(FxId::Tune));
+    CHECK_EQ(t.steps[3].fx[1].value, 12);
+
+    CHECK(a.undoEdit());
+    CHECK_EQ(t.steps[2].note, 52);
+    CHECK_EQ(t.steps[2].fx[0].type, uint8_t(FxId::Panning));
+    CHECK_EQ(t.steps[2].fx[0].value, 20);
+    CHECK_EQ(t.steps[2].fx[1].type, uint8_t(FxId::Tune));
+    CHECK_EQ(t.steps[2].fx[1].value, 12);
+    CHECK_EQ(t.steps[3].note, 55);
+    CHECK_EQ(t.steps[3].fx[0].type, uint8_t(FxId::Volume));
+    CHECK_EQ(t.steps[3].fx[0].value, 70);
+    CHECK_EQ(t.steps[3].fx[1].type, uint8_t(FxId::TrackJump));
+    CHECK_EQ(t.steps[3].fx[1].value, 0);
+    CHECK_EQ(t.steps[0].note, kNoteEmpty);
+    CHECK_EQ(t.steps[0].fx[0].type, uint8_t(FxId::None));
+    CHECK_EQ(t.steps[0].fx[1].type, uint8_t(FxId::None));
+}

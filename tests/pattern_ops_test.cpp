@@ -1,4 +1,5 @@
 // Pattern edit operations (spec 06 §1.6-§1.11) and the undo ring (spec 05 §5.1).
+#include <array>
 #include <vector>
 
 #include "test.h"
@@ -405,4 +406,245 @@ TEST(fill_modular_generators_all_11_modes) {
       Pattern d; f.where = 17; f.param[17] = 1; f.type = 0; f.from = 60;
       pops::fill(d, rect(0, 7, 0, 2), 0, f, 0, 1, lcg, &seed);
       CHECK_EQ(d.tracks[0].steps[1].note, kNoteEmpty); CHECK_EQ(d.tracks[0].steps[2].note, 60); CHECK_EQ(d.tracks[1].steps[4].note, 60); CHECK_EQ(d.tracks[2].steps[0].note, 60); }
+}
+
+namespace {
+struct ScriptedRandom {
+    std::vector<uint32_t> values;
+    size_t next = 0;
+};
+
+uint32_t scriptedRandom(void* ctx) {
+    auto& rng = *static_cast<ScriptedRandom*>(ctx);
+    if (rng.next >= rng.values.size()) {
+        CHECK(false);
+        return 0;
+    }
+    return rng.values[rng.next++];
+}
+
+uint32_t zeroRandom(void*) { return 0; }
+
+struct Generated {
+    std::array<uint16_t, kStepCount> hits{};
+    std::array<uint16_t, kStepCount> accents{};
+};
+
+Generated generate(const Pattern& p, const SelRect& r, int mode, int param,
+                   pops::RandFn random = zeroRandom, void* randomCtx = nullptr) {
+    Generated result;
+    pops::GenContext ctx{p, r, 0, r.rows(), r.t1 - r.t0 + 1, mode, param,
+                         0, 0, random, randomCtx, nullptr, result.hits.data(), result.accents.data()};
+    const auto* desc = pops::fillGenDesc(mode);
+    if (desc && desc->fn) desc->fn(ctx);
+    else CHECK(false);
+    return result;
+}
+
+bool member(int n, const std::initializer_list<int>& values) {
+    for (int v : values) if (n == v) return true;
+    return false;
+}
+}  // namespace
+
+TEST(fill_descriptor_bounds_and_grids_channels) {
+    CHECK_EQ(pops::fillWhereCount(), 18);
+    for (int mode : {-100, -1, 0, 6, 18, 19, 100}) CHECK(pops::fillGenDesc(mode) == nullptr);
+    for (int mode = 7; mode <= 17; ++mode) {
+        const auto* d = pops::fillGenDesc(mode);
+        CHECK(d != nullptr);
+        if (!d) continue;
+        CHECK(d->fn != nullptr);
+        CHECK(d->paramMin <= d->paramDefault && d->paramDefault <= d->paramMax);
+    }
+    Pattern p;
+    for (int mode = 7; mode <= 9; ++mode) {
+        const Generated one = generate(p, rect(0, 63, 0, 0), mode, 1);
+        const Generated rotated = generate(p, rect(0, 63, 2, 4), mode, 1);
+        for (int row = 0; row < 32; ++row) {
+            const bool hit = mode == 7 ? member(row, {0, 6, 12, 16, 18, 20, 24, 28})
+                           : mode == 8 ? member(row, {0, 2, 6, 8, 14, 18, 22, 24, 28})
+                                       : row % 2 == 0;
+            const bool accent = mode == 7 ? member(row, {0, 12})
+                              : mode == 8 ? member(row, {8, 24})
+                                          : member(row, {4, 12, 20, 28});
+            CHECK_EQ(one.hits[row], hit ? 1 : 0);
+            CHECK_EQ(one.accents[row], accent ? 1 : 0);
+            CHECK_EQ(one.hits[row], one.hits[row + 32]);
+            CHECK_EQ(one.accents[row], one.accents[row + 32]);
+            for (int ti = 0; ti < 3; ++ti) {
+                const Generated channel = generate(p, rect(0, 63, 0, 0), 7 + (mode - 7 + ti) % 3, 1);
+                CHECK_EQ((rotated.hits[row] >> ti) & 1, channel.hits[row]);
+                CHECK_EQ((rotated.accents[row] >> ti) & 1, channel.accents[row]);
+            }
+        }
+    }
+    pops::FillParams f;
+    f.where = 8; f.param[8] = 1; f.type = 1; f.from = 30; f.to = 90; f.scaleOrFx = 2;
+    pops::fill(p, rect(0, 63, 0, 0), 2, f, 0, 1, zeroRandom, nullptr);
+    CHECK_EQ(p.tracks[0].steps[8].fx[0].value, 90);
+    CHECK_EQ(p.tracks[0].steps[40].fx[0].value, 90);
+    CHECK_EQ(p.tracks[0].steps[2].fx[0].value, 30);
+    Pattern threshold;
+    f.where = 9; f.param[9] = 2;
+    pops::fill(threshold, rect(0, 31, 0, 0), 2, f, 0, 1, zeroRandom, nullptr);
+    CHECK_EQ(threshold.tracks[0].steps[12].fx[0].value, 30);  // weight 191
+    CHECK_EQ(threshold.tracks[0].steps[28].fx[0].value, 90);  // weight 223
+}
+
+TEST(fill_bernoulli_controlled_routing_and_fallback) {
+    Pattern p;
+    p.tracks[2].steps[4].note = 60;
+    p.tracks[2].steps[6].note = 61;
+    p.tracks[2].steps[8].note = 62;
+    ScriptedRandom rng{{49, 50, 1, 99, 0}};
+    const Generated g = generate(p, rect(3, 10, 2, 4), 10, 50, scriptedRandom, &rng);
+    const uint16_t expected[] = {0, 1, 0, 4, 0, 2, 0, 0};
+    for (int row = 0; row < 8; ++row) {
+        CHECK_EQ(g.hits[row], expected[row]);
+        CHECK(__builtin_popcount(unsigned(g.hits[row])) <= 1);
+    }
+    CHECK_EQ(rng.next, rng.values.size());
+    Pattern empty;
+    ScriptedRandom fallback{{0, 99, 0, 0, 99, 1}};
+    const Generated e = generate(empty, rect(0, 7, 0, 2), 10, 50, scriptedRandom, &fallback);
+    const uint16_t fallbackExpected[] = {1, 0, 2, 0, 1, 0, 4, 0};
+    for (int row = 0; row < 8; ++row) CHECK_EQ(e.hits[row], fallbackExpected[row]);
+    CHECK_EQ(fallback.next, fallback.values.size());
+}
+
+TEST(fill_turing_seed_repeat_and_mutation) {
+    Pattern p;
+    const Generated locked = generate(p, rect(0, 47, 0, 0), 11, 0);
+    ScriptedRandom rng;
+    rng.values.push_back(0);
+    for (int row = 0; row < 32; ++row) rng.values.push_back(row % 2 == 0 ? 49 : 50);
+    const Generated mutated = generate(p, rect(0, 31, 0, 0), 11, 50, scriptedRandom, &rng);
+    int density = 0, differences = 0;
+    for (int row = 0; row < 16; ++row) {
+        density += locked.hits[row] != 0;
+        CHECK_EQ(locked.hits[row], locked.hits[row + 16]);
+        CHECK_EQ(locked.hits[row], locked.hits[row + 32]);
+        CHECK_EQ(locked.hits[row], mutated.hits[row]);
+        CHECK_EQ(mutated.hits[row + 16], locked.hits[row] ^ (row % 2 == 0 ? 1 : 0));
+        differences += locked.hits[row + 16] != mutated.hits[row + 16];
+    }
+    CHECK(density >= 4);
+    CHECK_EQ(differences, 8);
+    CHECK_EQ(rng.next, rng.values.size());
+}
+
+TEST(fill_shift_register_echo_cascade_and_empty_fallback) {
+    Pattern p;
+    p.tracks[0].steps[0].note = 48;
+    p.tracks[0].steps[10].note = 49;
+    pops::FillParams f;
+    f.where = 12; f.param[12] = 3; f.from = 60;
+    pops::fill(p, rect(0, 15, 0, 0), 0, f, 0, 1, zeroRandom, nullptr);
+    CHECK_EQ(p.tracks[0].steps[0].note, 48);
+    CHECK_EQ(p.tracks[0].steps[3].note, 60);
+    CHECK_EQ(p.tracks[0].steps[6].note, 60);
+    CHECK_EQ(p.tracks[0].steps[9].note, kNoteEmpty);
+    CHECK_EQ(p.tracks[0].steps[10].note, 49);
+    CHECK_EQ(p.tracks[0].steps[13].note, 60);
+    Pattern source;
+    source.tracks[1].steps[2].note = 50;
+    const Generated cascade = generate(source, rect(0, 11, 1, 3), 12, 3);
+    for (int row = 0; row < 12; ++row)
+        CHECK_EQ(cascade.hits[row], row == 2 ? 1 : row == 5 ? 2 : row == 8 ? 4 : 0);
+    Pattern empty;
+    const Generated fallback = generate(empty, rect(0, 11, 0, 2), 12, 2);
+    const uint16_t expected[] = {1, 0, 2, 0, 5, 0, 2, 0, 5, 0, 2, 0};
+    for (int row = 0; row < 12; ++row) CHECK_EQ(fallback.hits[row], expected[row]);
+}
+
+TEST(fill_bounce_short_and_long_decay_floor) {
+    Pattern p;
+    for (int length : {8, 64}) {
+        const Generated g = generate(p, rect(0, length - 1, 0, 0), 13, 50);
+        const int shortHits[] = {0, 2, 3, 4, 5, 6, 7};
+        const int longHits[] = {0, 16, 24, 28, 30};
+        for (int row = 0; row < length; ++row) {
+            bool hit = length == 64 && row >= 31;
+            if (length == 8) for (int s : shortHits) hit |= row == s;
+            else for (int s : longHits) hit |= row == s;
+            CHECK_EQ(g.hits[row], hit ? 1 : 0);
+        }
+    }
+}
+
+TEST(fill_fibonacci_and_prime_offsets_and_track_phase) {
+    Pattern p;
+    for (int mode : {14, 15}) {
+        const Generated g = generate(p, rect(4, 35, 3, 5), mode, 3);
+        for (int row = 0; row < 32; ++row) for (int ti = 0; ti < 3; ++ti) {
+            const int n = row + 1 + 3 + ti;
+            const bool expected = mode == 14
+                ? member(n, {1, 2, 3, 5, 8, 13, 21, 34})
+                : member(n, {2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37});
+            CHECK_EQ((g.hits[row] >> ti) & 1, expected ? 1 : 0);
+        }
+    }
+}
+
+TEST(fill_automata_rules_and_eight_cell_wrap) {
+    Pattern p;
+    const Generated zero = generate(p, rect(0, 15, 0, 0), 16, 0);
+    const Generated full = generate(p, rect(0, 15, 0, 9), 16, 255);
+    for (int row = 0; row < 16; ++row) {
+        CHECK_EQ(zero.hits[row], row == 0 ? 1 : 0);
+        CHECK_EQ(full.hits[row], row == 0 ? 32 : 1023);
+    }
+    // Rule 30 on an eight-cell ring seeded at bit 0, calculated independently.
+    const uint8_t states[] = {0x01, 0x83, 0xc4, 0x6f, 0x21, 0xf3, 0x1c, 0x26};
+    const Generated ring = generate(p, rect(0, 7, 0, 7), 16, 30);
+    const Generated single = generate(p, rect(0, 7, 0, 0), 16, 30);
+    // Eight selected tracks seed bit 4; rotate the independently seeded ring.
+    for (int row = 0; row < 8; ++row) {
+        const uint8_t rotated = uint8_t((states[row] << 4) | (states[row] >> 4));
+        CHECK_EQ(ring.hits[row], rotated);
+        CHECK_EQ(single.hits[row], states[row] & 1);
+    }
+}
+
+TEST(fill_clock_dividers_all_modes_and_track_counts) {
+    Pattern p;
+    const int bin[] = {2, 4, 8, 16, 32, 64, 128, 256};
+    const int prime[] = {2, 3, 5, 7, 11, 13, 17, 19};
+    for (int tracks : {1, 10}) for (int mode : {1, 2, 3}) {
+        const Generated g = generate(p, rect(0, 63, 2, tracks + 1), 17, mode);
+        for (int row = 0; row < 64; ++row) for (int ti = 0; ti < tracks; ++ti) {
+            const int phase = mode == 3 ? (tracks == 1 ? (row / 4) % 8 : (row / 4) % tracks) : 0;
+            const int div = mode == 2 ? prime[(ti + phase) % 8] : bin[(ti + phase) % 8];
+            CHECK_EQ((g.hits[row] >> ti) & 1, row % div == 0 ? 1 : 0);
+        }
+    }
+}
+
+TEST(nudge_track_boundaries_and_yend_in_subselection) {
+    Pattern p;
+    pops::setLength(p, 8);
+    p.tracks[0].lastStep = 0;
+    p.tracks[0].steps[0].note = 40;
+    CHECK(!pops::canNudgeSteps(p, rect(0, 0, 0, 0), 1));
+    CHECK(!pops::nudgeSteps(p, rect(0, 0, 0, 0), 1));
+    p.tracks[1].lastStep = 3;
+    p.tracks[2].lastStep = 5;
+    for (int t = 1; t <= 2; ++t)
+        for (int row = 0; row <= p.tracks[t].lastStep; ++row)
+            p.tracks[t].steps[row].note = int8_t(50 + row);
+    CHECK(pops::nudgeSteps(p, rect(0, 0, 0, 2), 1));
+    CHECK_EQ(p.tracks[0].steps[0].note, 40);
+    CHECK_EQ(p.tracks[1].steps[0].note, 53);
+    CHECK_EQ(p.tracks[2].steps[0].note, 55);
+    CHECK_EQ(p.tracks[1].steps[3].note, 52);
+    CHECK_EQ(p.tracks[2].steps[5].note, 54);
+
+    p.tracks[1].steps[2].fx[0] = StepFx{uint8_t(FxId::TrackJump), 0};
+    p.tracks[1].steps[2].fx[1] = StepFx{uint8_t(FxId::Volume), 70};
+    CHECK(pops::nudgeSteps(p, rect(1, 3, 1, 1), 1));
+    CHECK_EQ(p.tracks[1].steps[3].fx[0].type, uint8_t(FxId::TrackJump));
+    CHECK_EQ(p.tracks[1].steps[3].fx[0].value, 0);
+    CHECK_EQ(p.tracks[1].steps[3].fx[1].type, uint8_t(FxId::Volume));
+    CHECK_EQ(p.tracks[1].steps[3].fx[1].value, 70);
 }
