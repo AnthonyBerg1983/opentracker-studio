@@ -541,132 +541,180 @@ bool isPrime1Based(int n) {
 bool isFib1Based(int n) {
     if (n <= 0) return false; int a = 1, b = 1; while (a < n) { int c = a + b; a = b; b = c; } return a == n;
 }
-void generateGrids(uint16_t* hitMask, uint16_t* accentMask, int L, int numTracks, int where, int param) {
-    const int baseCh = where - 7, nodeIdx = clampi(param - 1, 0, 24);
-    for (int ti = 0; ti < numTracks; ++ti) {
-        const int ch = (numTracks >= 3) ? ((baseCh + ti) % 3) : baseCh;
+void generateGrids(GenContext& ctx) {
+    const int baseCh = ctx.where - 7, nodeIdx = clampi(ctx.param - 1, 0, 24);
+    for (int ti = 0; ti < ctx.numTracks; ++ti) {
+        const int ch = (ctx.numTracks >= 3) ? ((baseCh + ti) % 3) : baseCh;
         const uint8_t* steps32 = kGridsNodes[nodeIdx][ch];
-        for (int row = 0; row < L; ++row) {
+        for (int row = 0; row < ctx.rows; ++row) {
             const uint8_t w = steps32[row & 31];
-            if (w > 0) { hitMask[row] |= uint16_t(1u << ti); if (w >= 192) accentMask[row] |= uint16_t(1u << ti); }
+            if (w > 0) { ctx.hitMask[row] |= uint16_t(1u << ti); if (w >= 192) ctx.accentMask[row] |= uint16_t(1u << ti); }
         }
     }
 }
-void generateBernoulli(uint16_t* hitMask, const Pattern& p, const SelRect& r, int col, int L, int numTracks, int param, RandFn rnd, void* rndCtx) {
-    const int prob = clampi(param, 1, 99); bool hasSrc = false;
-    for (int row = 0; row < L; ++row) {
-        const Step& src = p.tracks[r.t0].steps[r.s0 + row];
-        if ((col == 0) ? (src.note >= 0) : (src.note >= 0 || src.fx[0].used() || src.fx[1].used())) { hasSrc = true; break; }
+void generateBernoulli(GenContext& ctx) {
+    const int prob = clampi(ctx.param, 1, 99); bool hasSrc = false;
+    for (int row = 0; row < ctx.rows; ++row) {
+        const Step& src = ctx.pattern.tracks[ctx.rect.t0].steps[ctx.rect.s0 + row];
+        if ((ctx.col == 0) ? (src.note >= 0) : (src.note >= 0 || src.fx[0].used() || src.fx[1].used())) { hasSrc = true; break; }
     }
-    for (int row = 0; row < L; ++row) {
-        const Step& src = p.tracks[r.t0].steps[r.s0 + row];
-        const bool pulse = hasSrc ? ((col == 0) ? (src.note >= 0) : (src.note >= 0 || src.fx[0].used() || src.fx[1].used())) : ((row % 2) == 0);
+    for (int row = 0; row < ctx.rows; ++row) {
+        const Step& src = ctx.pattern.tracks[ctx.rect.t0].steps[ctx.rect.s0 + row];
+        const bool pulse = hasSrc ? ((ctx.col == 0) ? (src.note >= 0) : (src.note >= 0 || src.fx[0].used() || src.fx[1].used())) : ((row % 2) == 0);
         if (!pulse) continue;
-        if (int(rnd(rndCtx) % 100u) < prob) hitMask[row] |= 1u;
-        else if (numTracks > 1) hitMask[row] |= uint16_t(1u << (1 + int(rnd(rndCtx) % uint32_t(numTracks - 1))));
+        if (int(ctx.rnd(ctx.rndCtx) % 100u) < prob) ctx.hitMask[row] |= 1u;
+        else if (ctx.numTracks > 1) ctx.hitMask[row] |= uint16_t(1u << (1 + int(ctx.rnd(ctx.rndCtx) % uint32_t(ctx.numTracks - 1))));
     }
 }
-void generateTuring(uint16_t* hitMask, int L, int numTracks, int param, RandFn rnd, void* rndCtx) {
-    const int mut = clampi(param, 0, 100);
-    for (int ti = 0; ti < numTracks; ++ti) {
-        const uint32_t r32 = rnd(rndCtx);
+void generateTuring(GenContext& ctx) {
+    const int mut = clampi(ctx.param, 0, 100);
+    for (int ti = 0; ti < ctx.numTracks; ++ti) {
+        const uint32_t r32 = ctx.rnd(ctx.rndCtx);
         uint16_t reg = uint16_t((r32 ^ (r32 >> 16)) & 0xFFFFu);
         if (__builtin_popcount(unsigned(reg)) < 4) reg ^= 0x5A3Cu;
-        for (int row = 0; row < L; ++row) {
-            const uint16_t outBit = reg & 1u; if (outBit) hitMask[row] |= uint16_t(1u << ti);
-            uint16_t fb = outBit; if (mut > 0 && int(rnd(rndCtx) % 100u) < mut) fb ^= 1u;
+        for (int row = 0; row < ctx.rows; ++row) {
+            const uint16_t outBit = reg & 1u; if (outBit) ctx.hitMask[row] |= uint16_t(1u << ti);
+            uint16_t fb = outBit; if (mut > 0 && int(ctx.rnd(ctx.rndCtx) % 100u) < mut) fb ^= 1u;
             reg = uint16_t((reg >> 1) | (fb << 15));
         }
     }
 }
-void generateShiftRegister(uint16_t* hitMask, const Pattern& p, const SelRect& r, int col, int L, int numTracks, int param) {
-    const int offset = clampi(param, 1, 8);
-    bool hasSrc = false;
-    for (int row = 0; row < L; ++row) {
-        const Step& src = p.tracks[r.t0].steps[r.s0 + row];
-        if ((col == 0) ? (src.note >= 0) : (src.note >= 0 || src.fx[0].used() || src.fx[1].used())) { hasSrc = true; break; }
+void generateShiftRegister(GenContext& ctx) {
+    const int offset = clampi(ctx.param, 1, 8); bool hasSrc = false;
+    for (int row = 0; row < ctx.rows; ++row) {
+        const Step& src = ctx.pattern.tracks[ctx.rect.t0].steps[ctx.rect.s0 + row];
+        if ((ctx.col == 0) ? (src.note >= 0) : (src.note >= 0 || src.fx[0].used() || src.fx[1].used())) { hasSrc = true; break; }
     }
-    for (int row = 0; row < L; ++row) {
-        const Step& src = p.tracks[r.t0].steps[r.s0 + row];
-        const bool trig = hasSrc ? ((col == 0) ? (src.note >= 0) : (src.note >= 0 || src.fx[0].used() || src.fx[1].used())) : ((row % 4) == 0);
+    for (int row = 0; row < ctx.rows; ++row) {
+        const Step& src = ctx.pattern.tracks[ctx.rect.t0].steps[ctx.rect.s0 + row];
+        const bool trig = hasSrc ? ((ctx.col == 0) ? (src.note >= 0) : (src.note >= 0 || src.fx[0].used() || src.fx[1].used())) : ((row % 4) == 0);
         if (!trig) continue;
-        if (numTracks == 1) { if (row + offset < L) hitMask[row + offset] |= 1u; if (row + 2 * offset < L) hitMask[row + 2 * offset] |= 1u; }
-        else for (int ti = 0; ti < numTracks; ++ti) if (row + ti * offset < L) hitMask[row + ti * offset] |= uint16_t(1u << ti);
+        if (ctx.numTracks == 1) {
+            if (row + offset < ctx.rows) ctx.hitMask[row + offset] |= 1u;
+            if (row + 2 * offset < ctx.rows) ctx.hitMask[row + 2 * offset] |= 1u;
+        } else {
+            for (int ti = 0; ti < ctx.numTracks; ++ti) if (row + ti * offset < ctx.rows) ctx.hitMask[row + ti * offset] |= uint16_t(1u << ti);
+        }
     }
 }
-void generateBounce(uint16_t* hitMask, int L, int numTracks, int param) {
-    const float decay = float(clampi(param, 10, 95)) * 0.01f;
-    float pos = 0.0f, interval = L > 4 ? (float(L) / 4.0f) : 2.0f; if (interval < 2.0f) interval = 2.0f;
+void generateBounce(GenContext& ctx) {
+    const float decay = float(clampi(ctx.param, 10, 95)) * 0.01f;
+    float pos = 0.0f, interval = ctx.rows > 4 ? (float(ctx.rows) / 4.0f) : 2.0f; if (interval < 2.0f) interval = 2.0f;
     int bounceIdx = 0, lastStep = -1;
     while (true) {
-        int step = int(std::lround(pos)); if (step <= lastStep) step = lastStep + 1; if (step >= L) break;
-        lastStep = step; hitMask[step] |= uint16_t(1u << (bounceIdx % numTracks));
+        int step = int(std::lround(pos)); if (step <= lastStep) step = lastStep + 1; if (step >= ctx.rows) break;
+        lastStep = step; ctx.hitMask[step] |= uint16_t(1u << (bounceIdx % ctx.numTracks));
         pos += interval; interval *= decay; if (interval < 1.0f) interval = 1.0f; ++bounceIdx;
     }
 }
-void generateFibPrime(uint16_t* hitMask, int L, int numTracks, bool fib, int param) {
-    const int baseOff = clampi(param, 0, 15);
-    for (int ti = 0; ti < numTracks; ++ti) for (int row = 0; row < L; ++row)
-        if (fib ? isFib1Based(row + 1 + baseOff + ti) : isPrime1Based(row + 1 + baseOff + ti)) hitMask[row] |= uint16_t(1u << ti);
+void generateFibPrime(GenContext& ctx) {
+    const bool fib = ctx.where == 14; const int baseOff = clampi(ctx.param, 0, 15);
+    for (int ti = 0; ti < ctx.numTracks; ++ti) for (int row = 0; row < ctx.rows; ++row)
+        if (fib ? isFib1Based(row + 1 + baseOff + ti) : isPrime1Based(row + 1 + baseOff + ti)) ctx.hitMask[row] |= uint16_t(1u << ti);
 }
-void generateAutomata(uint16_t* hitMask, int L, int numTracks, int param) {
-    const uint8_t rule = uint8_t(clampi(param, 0, 255));
-    const int w = numTracks < 8 ? 8 : numTracks;
-    uint16_t state = uint16_t(1u << (numTracks > 1 ? (numTracks / 2) : 4));
+void generateAutomata(GenContext& ctx) {
+    const uint8_t rule = uint8_t(clampi(ctx.param, 0, 255));
+    const int w = ctx.numTracks < 8 ? 8 : ctx.numTracks;
+    uint16_t state = uint16_t(1u << (ctx.numTracks > 1 ? (ctx.numTracks / 2) : 0));
     const uint16_t mask = (w >= 16) ? 0xFFFFu : uint16_t((1u << w) - 1u);
-    for (int row = 0; row < L; ++row) {
-        hitMask[row] = uint16_t(state & ((numTracks >= 16) ? 0xFFFFu : ((1u << numTracks) - 1u)));
+    for (int row = 0; row < ctx.rows; ++row) {
+        ctx.hitMask[row] = uint16_t(state & ((ctx.numTracks >= 16) ? 0xFFFFu : ((1u << ctx.numTracks) - 1u)));
         uint16_t next = 0;
         for (int i = 0; i < w; ++i) {
-            const uint8_t nb = uint8_t((((uint32_t(state) >> ((i + w - 1) % w)) & 1u) << 2) | (((uint32_t(state) >> i) & 1u) << 1) | ((uint32_t(state) >> ((i + 1) % w)) & 1u));
+            const uint8_t nb = uint8_t((((uint32_t(state) >> ((i + w - 1) % w)) & 1u) << 2) |
+                                       (((uint32_t(state) >> i) & 1u) << 1) |
+                                       ((uint32_t(state) >> ((i + 1) % w)) & 1u));
             if ((rule >> nb) & 1u) next |= uint16_t(1u << i);
         }
         state = next & mask;
     }
 }
-void generateClockDivider(uint16_t* hitMask, int L, int numTracks, int param) {
-    const int mode = clampi(param, 1, 3);
-    static constexpr int kBin[8] = {2, 4, 8, 16, 32, 64, 128, 256}, kPrime[8] = {2, 3, 5, 7, 11, 13, 17, 19};
-    for (int row = 0; row < L; ++row) {
-        const int rot = (mode == 3) ? ((numTracks > 1) ? ((row / 4) % numTracks) : ((row / 4) & 7)) : 0;
-        for (int ti = 0; ti < numTracks; ++ti) {
-            const int div = (mode == 2) ? kPrime[(ti + rot) & 7] : kBin[(ti + rot) & 7];
-            if (div > 0 && (row % div) == 0) hitMask[row] |= uint16_t(1u << ti);
+void generateClockDivider(GenContext& ctx) {
+    const int mode = clampi(ctx.param, 1, 3);
+    static constexpr uint16_t kBin[8] = {2, 4, 8, 16, 32, 64, 128, 256};
+    static constexpr uint8_t kPrime[8] = {2, 3, 5, 7, 11, 13, 17, 19};
+    for (int row = 0; row < ctx.rows; ++row) {
+        const int rot = (mode == 3) ? ((ctx.numTracks > 1) ? ((row / 4) % ctx.numTracks) : ((row / 4) & 7)) : 0;
+        for (int ti = 0; ti < ctx.numTracks; ++ti) {
+            const int div = (mode == 2) ? int(kPrime[(ti + rot) & 7]) : int(kBin[(ti + rot) & 7]);
+            if (div > 0 && (row % div) == 0) ctx.hitMask[row] |= uint16_t(1u << ti);
         }
     }
 }
+constexpr FillGenDesc kGenerators[] = {
+    {"Grids Ch1", "Map",    1,  25,  1, ParamFmt::Int,     true,  generateGrids},
+    {"Grids Ch2", "Map",    1,  25,  1, ParamFmt::Int,     true,  generateGrids},
+    {"Grids Ch3", "Map",    1,  25,  1, ParamFmt::Int,     true,  generateGrids},
+    {"Bernoulli", "Prob",   1,  99, 70, ParamFmt::Percent, false, generateBernoulli},
+    {"Turing",    "Mutate", 0, 100, 15, ParamFmt::Percent, false, generateTuring},
+    {"Shift Reg", "Offset", 1,   8,  1, ParamFmt::Int,     false, generateShiftRegister},
+    {"Bounce",    "Decay", 10,  95, 70, ParamFmt::Percent, false, generateBounce},
+    {"Fibonacci", "Offset", 0,  15,  0, ParamFmt::Int,     false, generateFibPrime},
+    {"Prime",     "Offset", 0,  15,  0, ParamFmt::Int,     false, generateFibPrime},
+    {"Automata",  "Rule",   0, 255, 30, ParamFmt::Int,     false, generateAutomata},
+    {"Clk Div",   "Mode",   1,   3,  1, ParamFmt::ClkMode, false, generateClockDivider},
+};
+static constexpr int kGenCount = int(sizeof(kGenerators) / sizeof(kGenerators[0]));
+static_assert(kStockWhereCount + kGenCount == kFillWhereCount, "kFillWhereCount mismatch");
+static_assert(kFillWhereCount <= kMaxFillWhere, "Increase kMaxFillWhere");
 }  // namespace
-void fill(Pattern& p, const SelRect& r, int col, const FillParams& f, uint8_t rootNote, uint8_t curInstr, RandFn rnd, void* rndCtx) {
+
+int fillWhereCount() { return kStockWhereCount + kGenCount; }
+
+const FillGenDesc* fillGenDesc(int where) {
+    if (where < kStockWhereCount || where >= fillWhereCount()) return nullptr;
+    return &kGenerators[where - kStockWhereCount];
+}
+
+void formatFillParam(int where, int val, char* buf, int cap) {
+    if (!buf || cap <= 0) return;
+    const FillGenDesc* d = fillGenDesc(where);
+    if (!d) { buf[0] = 0; return; }
+    if (d->format == ParamFmt::ClkMode) {
+        static const char* kM[3] = {"Bin", "Prime", "Rot"};
+        std::snprintf(buf, size_t(cap), "%s", kM[clampi(val - 1, 0, 2)]);
+    } else if (d->format == ParamFmt::Percent) {
+        std::snprintf(buf, size_t(cap), "%d %%", val);
+    } else {
+        std::snprintf(buf, size_t(cap), "%d", val);
+    }
+}
+
+void fill(Pattern& p, const SelRect& r, int col, const FillParams& f, uint8_t rootNote, uint8_t curInstr,
+          RandFn rnd, void* rndCtx, IStorage* storage) {
     if (!validRect(r)) return;
     const int L = r.rows(), numTracks = r.t1 - r.t0 + 1;
     auto rand = [&](int lo, int hi) -> int { return hi <= lo ? lo : lo + int(rnd(rndCtx) % uint32_t(hi - lo + 1)); };
     auto snap = [&](int n) -> int { int k = 0; while (k < 12 && !isInScale(n + k, rootNote, uint8_t(f.scaleOrFx))) ++k; return clampi(n + (k < 12 ? k : 0), 0, 127); };
-    const int param = (f.where >= 4 && f.where < kFillWhereCount) ? f.param[f.where] : 1;
+    const FillGenDesc* desc = fillGenDesc(f.where);
+    const int param = desc ? clampi(f.param[f.where], desc->paramMin, desc->paramMax)
+                           : ((f.where >= 4 && f.where <= 6) ? f.param[f.where] : 1);
     uint16_t hitMask[kStepCount] = {}, accentMask[kStepCount] = {};
-    switch (f.where) {
-        case 7: case 8: case 9: generateGrids(hitMask, accentMask, L, numTracks, f.where, param); break;
-        case 10: generateBernoulli(hitMask, p, r, col, L, numTracks, param, rnd, rndCtx); break;
-        case 11: generateTuring(hitMask, L, numTracks, param, rnd, rndCtx); break;
-        case 12: generateShiftRegister(hitMask, p, r, col, L, numTracks, param); break;
-        case 13: generateBounce(hitMask, L, numTracks, param); break;
-        case 14: case 15: generateFibPrime(hitMask, L, numTracks, f.where == 14, param); break;
-        case 16: generateAutomata(hitMask, L, numTracks, param); break;
-        case 17: generateClockDivider(hitMask, L, numTracks, param); break;
-        default: break;
+    if (desc) {
+        GenContext ctx{p, r, col, L, numTracks, f.where, param, rootNote, curInstr, rnd, rndCtx, storage, hitMask, accentMask};
+        desc->fn(ctx);
     }
     for (int t = r.t0; t <= r.t1; ++t) {
         const int ti = t - r.t0;
         for (int row = 0; row < L; ++row) {
             Step& st = p.tracks[t].steps[r.s0 + row]; bool sel = false;
-            switch (f.where) {
-                case 0: sel = st.note >= 0; break; case 1: sel = st.note < 0; break;
-                case 2: sel = st.fx[0].used() || st.fx[1].used(); break; case 3: sel = !st.fx[0].used() && !st.fx[1].used(); break;
-                case 4: sel = int(rnd(rndCtx) % 128) < param; break; case 5: sel = param > 0 && row % param == 0; break;
-                case 6: { const int e = param > 0 ? param : 1; const float sp = float(L) / float(e); sel = std::fabs(std::round(float(row) / sp) * sp - float(row)) <= 0.5f; break; }
-                default: sel = ((hitMask[row] >> ti) & 1u) != 0; break;
+            if (desc) {
+                sel = ((hitMask[row] >> ti) & 1u) != 0;
+            } else {
+                switch (f.where) {
+                    case 0: sel = st.note >= 0; break; case 1: sel = st.note < 0; break;
+                    case 2: sel = st.fx[0].used() || st.fx[1].used(); break; case 3: sel = !st.fx[0].used() && !st.fx[1].used(); break;
+                    case 4: sel = int(rnd(rndCtx) % 128) < param; break; case 5: sel = param > 0 && row % param == 0; break;
+                    case 6: { const int e = param > 0 ? param : 1; const float sp = float(L) / float(e); sel = std::fabs(std::round(float(row) / sp) * sp - float(row)) <= 0.5f; break; }
+                    default: break;
+                }
             }
             if (!sel) continue;
-            int v = (f.type == 0) ? f.from : (f.type == 1 ? ((f.where >= 7 && f.where <= 9) ? (((accentMask[row] >> ti) & 1u) ? f.to : f.from) : (L > 1 ? f.from + (f.to - f.from) * row / (L - 1) : f.from)) : rand(f.from < f.to ? f.from : f.to, f.from < f.to ? f.to : f.from));
+            int v = (f.type == 0) ? f.from :
+                    (f.type == 1 ?
+                        ((desc && desc->customAccent) ? (((accentMask[row] >> ti) & 1u) ? f.to : f.from)
+                                                      : (L > 1 ? f.from + (f.to - f.from) * row / (L - 1) : f.from))
+                        : rand(f.from < f.to ? f.from : f.to, f.from < f.to ? f.to : f.from));
             if (col == 0) {
                 int n = snap(v);
                 if (f.type == 2) for (int tries = 0; tries < 100 && !isInScale(n, rootNote, uint8_t(f.scaleOrFx)); ++tries) n = rand(f.from < f.to ? f.from : f.to, f.from < f.to ? f.to : f.from);

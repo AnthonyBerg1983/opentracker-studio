@@ -162,24 +162,30 @@ constexpr int kNoteBaseMax = 127 - (kNoteKeys - 1);
 constexpr uint16_t kNoteKeyVoice = 0x70;   // audition ids 0x70..0x77 (free range, app.h ids)
 
 // Fill option names (spec 16 §B.3).
-const char* kWhereNames[pops::kFillWhereCount] = {
-    "Note", "No Note", "Fx", "No Fx", "Random", "Each", "Euclidean",
-    "Grids Ch1", "Grids Ch2", "Grids Ch3", "Bernoulli", "Turing",
-    "Shift Reg", "Bounce", "Fibonacci", "Prime", "Automata", "Clk Div"
+const char* kStockWhereNames[pops::kStockWhereCount] = {
+    "Note", "No Note", "Fx", "No Fx", "Random", "Each", "Euclidean"
 };
-int fillParamMin(int w) { return (w == 11 || w == 14 || w == 15 || w == 16) ? 0 : (w == 13 ? 10 : 1); }
+const char* fillWhereName(int w) {
+    if (w >= 0 && w < pops::kStockWhereCount) return kStockWhereNames[w];
+    const auto* d = pops::fillGenDesc(w);
+    return d ? d->name : "";
+}
+int fillParamMin(int w) {
+    const auto* d = pops::fillGenDesc(w);
+    return d ? d->paramMin : 1;
+}
 int fillParamMax(int w) {
-    if (w >= 7 && w <= 9) return 25; if (w == 10) return 99; if (w == 11) return 100;
-    if (w == 12) return 8; if (w == 13) return 95; if (w == 14 || w == 15) return 15;
-    if (w == 16) return 255; if (w == 17) return 3; return 128;
+    const auto* d = pops::fillGenDesc(w);
+    return d ? d->paramMax : 128;
 }
 const char* fillParamLabel(int w) {
-    switch (w) {
-        case 4: return "Density"; case 5: return "Step"; case 6: return "Events";
-        case 7: case 8: case 9: return "Map"; case 10: return "Prob"; case 11: return "Mutate";
-        case 12: return "Offset"; case 13: return "Decay"; case 14: case 15: return "Offset";
-        case 16: return "Rule"; case 17: return "Mode"; default: return "";
-    }
+    const auto* d = pops::fillGenDesc(w);
+    if (d) return d->paramLabel;
+    return w == 4 ? "Density" : (w == 5 ? "Step" : (w == 6 ? "Events" : ""));
+}
+int mapPadToRange(int pad, int lo, int hi) {
+    if (hi <= lo) return lo;
+    return lo + int(std::lround(float(hi - lo) * float(clampi(pad, 0, 47)) / 47.0f));
 }
 const char* kFillTypes[3] = {"Constant", "From-To", "Random"};
 uint32_t gRnd = 12345;
@@ -481,9 +487,8 @@ void PatternScreen::refreshBar() {
         b.set(0, "Where?");
         if (f.where >= 4) {
             const int pv = f.param[f.where];
-            if (f.where == 17) { static const char* kM[3] = {"Bin", "Prime", "Rot"}; std::snprintf(v, sizeof(v), "%s", kM[clampi(pv - 1, 0, 2)]); }
-            else if (f.where == 4 || f.where == 10 || f.where == 11 || f.where == 13) std::snprintf(v, sizeof(v), "%d %%", pv);
-            else std::snprintf(v, sizeof(v), "%d", pv);
+            if (pops::fillGenDesc(f.where)) pops::formatFillParam(f.where, pv, v, sizeof(v));
+            else std::snprintf(v, sizeof(v), f.where == 4 ? "%d %%": "%d", pv);
             b.set(1, fillParamLabel(f.where), v);
         } else {
             b.set(1, "", nullptr, false);
@@ -1269,8 +1274,12 @@ void PatternScreen::onPad(uint8_t pad, uint8_t state) {
             if (v == PadNotes::kNoNote) return;   // [I] piano layout gap
         } else if (fillField >= 4 && col >= 2) v = pops::fxValueFromPad(fillFxType(), pad);
         switch (fillField) {
-            case 0: f.where = int16_t(clampi(v, 0, pops::kFillWhereCount - 1)); break;
-            case 1: if (f.where >= 4) f.param[f.where] = int16_t(clampi(v + fillParamMin(f.where), fillParamMin(f.where), fillParamMax(f.where))); break;
+            case 0: f.where = int16_t(clampi(v, 0, pops::fillWhereCount() - 1)); break;
+            case 1: if (f.where >= 4) {
+                const int lo = fillParamMin(f.where), hi = fillParamMax(f.where);
+                f.param[f.where] = int16_t(pops::fillGenDesc(f.where) ? mapPadToRange(pad, lo, hi)
+                                                                      : clampi(v + lo, lo, hi));
+            } break;
             case 2:
                 if (col == 1) break;
                 f.scaleOrFx = int16_t(col == 0 ? clampi(v, 0, kScaleCount - 1) : clampi(v - 1, -1, kFxCount - 2));
@@ -1580,7 +1589,7 @@ void PatternScreen::fillButton(uint8_t id) {
             // Pressing the selected field again steps it +1 with wrap.
             pops::FillParams& fm = fill[col];
             switch (fillField) {
-                case 0: fm.where = int16_t((fm.where + 1) % pops::kFillWhereCount); break;
+                case 0: fm.where = int16_t((fm.where + 1) % pops::fillWhereCount()); break;
                 case 3: fm.type = int16_t((fm.type + 1) % 3); break;
                 default: fillDelta(1, true); break;
             }
@@ -1678,7 +1687,7 @@ void PatternScreen::fillDelta(int d, bool wrap) {
         vmax = seq::fxMax(fillFxType());
     }
     switch (fillField) {
-        case 0: f.where = int16_t(clampw(f.where + d, 0, pops::kFillWhereCount - 1)); break;
+        case 0: f.where = int16_t(clampw(f.where + d, 0, pops::fillWhereCount() - 1)); break;
         case 1: if (f.where >= 4) { const int lo = fillParamMin(f.where), hi = fillParamMax(f.where); f.param[f.where] = int16_t(clampw(f.param[f.where] + lim(d), lo, hi)); } break;
         case 2:
             if (col == 0) f.scaleOrFx = int16_t(clampw(f.scaleOrFx + lim(d), 0, kScaleCount - 1));
@@ -2114,7 +2123,7 @@ void PatternScreen::drawFill(Gfx& g) {
     };
     auto empty = [&](int k) { wg::panel(g, th, wg::columnX(k), kTop, wg::columnW(), kListH); };
     auto valueFrac = [&](int v) { return fillValueFrac(v); };
-    list(0, pops::kFillWhereCount, 0, clampi(f.where, 0, pops::kFillWhereCount - 1), [](int i, char* o, int c) { std::snprintf(o, size_t(c), "%s", kWhereNames[i]); });
+    list(0, pops::fillWhereCount(), 0, clampi(f.where, 0, pops::fillWhereCount() - 1), [](int i, char* o, int c) { std::snprintf(o, size_t(c), "%s", fillWhereName(i)); });
     if (f.where >= 4) { const int lo = fillParamMin(f.where), hi = fillParamMax(f.where); bar(1, hi > lo ? float(f.param[f.where] - lo) / float(hi - lo) : 0.0f); }
     else empty(1);
     if (col == 0) list(2, kScaleCount, 0, clampi(f.scaleOrFx, 0, kScaleCount - 1), fillScaleItem);

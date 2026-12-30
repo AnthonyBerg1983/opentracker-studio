@@ -6,11 +6,14 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdio>
 
 #include "model/fx.h"
 #include "model/pattern.h"
 
 namespace ot {
+
+class IStorage;
 
 // Normalised inclusive rectangle of steps x tracks (spec 06 §1.1 "Target rectangle").
 struct SelRect {
@@ -64,19 +67,66 @@ uint8_t fxValueFromPad(uint8_t type, int pad);
 bool canNudgeSteps(const Pattern& p, const SelRect& r, int delta);
 bool nudgeSteps(Pattern& p, const SelRect& r, int delta);
 
-// Fill popup parameters (spec 06 §1.10).
+// Fill popup parameters & zero-heap generator template registry (spec 06 §1.10).
+constexpr int kStockWhereCount = 7;
 constexpr int kFillWhereCount = 18;
+constexpr int kMaxFillWhere = 32;
+
+struct GenContext {
+    const Pattern& pattern;
+    const SelRect& rect;
+    int col;
+    int rows;
+    int numTracks;
+    int where;
+    int param;
+    uint8_t rootNote;
+    uint8_t curInstr;
+    uint32_t (*rnd)(void* ctx);
+    void* rndCtx;
+    IStorage* storage;
+    uint16_t* hitMask;
+    uint16_t* accentMask;
+};
+
+using GenFn = void (*)(GenContext& ctx);
+
+enum class ParamFmt : uint8_t {
+    Int = 0,
+    Percent = 1,
+    ClkMode = 2,
+};
+
+struct FillGenDesc {
+    const char* name;
+    const char* paramLabel;
+    int16_t paramMin;
+    int16_t paramMax;
+    int16_t paramDefault;
+    ParamFmt format;
+    bool customAccent;
+    GenFn fn;
+};
+
+int fillWhereCount();
+const FillGenDesc* fillGenDesc(int where);
+void formatFillParam(int where, int val, char* buf, int cap);
+
 struct FillParams {
-    int16_t where = 0;       // 0..17
-    int16_t param[kFillWhereCount] = {1, 1, 1, 1, 16, 4, 4, 1, 1, 1, 70, 15, 1, 70, 0, 0, 30, 1};
-    int16_t scaleOrFx = 0;   // note: scale; fx: ordered index, -1 = random
-    int16_t type = 0;        // 0 constant, 1 from->to, 2 random
+    int16_t where = 0;
+    int16_t param[kMaxFillWhere] = {
+        1, 1, 1, 1, 16, 4, 4,
+        1, 1, 1, 70, 15, 1, 70, 0, 0, 30, 1
+    };
+    int16_t scaleOrFx = 0;
+    int16_t type = 0;
     int16_t from = 60;
     int16_t to = 60;
 };
-using RandFn = uint32_t (*)(void* ctx);   // uniform 32-bit
+using RandFn = uint32_t (*)(void* ctx);
+
 void fill(Pattern& p, const SelRect& r, int col, const FillParams& f, uint8_t rootNote, uint8_t curInstr,
-          RandFn rnd, void* rndCtx);
+          RandFn rnd, void* rndCtx, IStorage* storage = nullptr);
 
 }  // namespace pops
 }  // namespace ot
