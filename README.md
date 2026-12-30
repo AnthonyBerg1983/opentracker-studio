@@ -80,15 +80,15 @@ Most hardware sequencers can send basic MIDI notes and simple knob turns (MIDI C
 
 ## Installation
 
-1. Download **`PolyendTrackerOTS114.ptf`** and **`Patches.zip`** from the [Latest Release](https://github.com).
-2. Copy **`PolyendTrackerOTS114.ptf`** into `/Firmware/` on your microSD card (keep the exact 24-character filename).
+1. Download **`PolyendTrackerOTS115.ptf`** and **`Patches.zip`** from the [Latest Release](https://github.com).
+2. Copy **`PolyendTrackerOTS115.ptf`** into `/Firmware/` on your microSD card (keep the exact 24-character filename).
 3. Copy **`build/sd-assets/System/grids_nodes.bin`** into `/System/grids_nodes.bin` on your microSD card to enable all 25 Grids drum maps (optional; falls back to built-in Node 1 if omitted).
 4. Extract the `Patches/MIDI/` folder from **`Patches.zip`** to the root of your microSD card.
-5. On your Polyend Tracker, open **Config > Firmware > Firmware update**, select **`PolyendTrackerOTS114.ptf`**, and confirm.
+5. On your Polyend Tracker, open **Config > Firmware > Firmware update**, select **`PolyendTrackerOTS115.ptf`**, and confirm.
 
 *(Tip: Keep your stock `PolyendTracker_1.9.2.ptf` in `/Firmware/` as a backup for emergency pinhole recovery.)*
 
-See [`CHANGELOG.md`](CHANGELOG.md) for the full version history across `v1.0.0`–`v1.1.4`.
+See [`CHANGELOG.md`](CHANGELOG.md) for the full version history across `v1.0.0`–`v1.1.5`.
 
 ---
 

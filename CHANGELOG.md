@@ -2,6 +2,18 @@
 
 All notable changes to **OpenTracker Studio** are documented in this file.
 
+## - 2026-12-30 (`v1.1.5` / `PolyendTrackerOTS115.ptf`)
+
+
+### USB Storage Re-Entry Fix
+
+
+### Fixed
+
+- **USB Mass Storage Re-Entry Recovery (`UsbStoragePort::begin`):** Clears stalled bulk IN/OUT endpoints (`usb_msc_clear_halt`), resets Bulk-Only Transport protocol state from `kHalted` (`gBot.onReset()`), and kicks the USB interrupt (`usb_msc_kick`) when re-entering USB Storage mode after an un-ejected exit.
+
+---
+
 ## - 2026-12-29 (`v1.1.4` / `PolyendTrackerOTS114.ptf`)
 
 
