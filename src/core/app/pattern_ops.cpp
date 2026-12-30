@@ -569,7 +569,9 @@ void generateBernoulli(uint16_t* hitMask, const Pattern& p, const SelRect& r, in
 void generateTuring(uint16_t* hitMask, int L, int numTracks, int param, RandFn rnd, void* rndCtx) {
     const int mut = clampi(param, 0, 100);
     for (int ti = 0; ti < numTracks; ++ti) {
-        uint16_t reg = uint16_t(rnd(rndCtx) & 0xFFFFu); if (reg == 0) reg = 0xA55Au;
+        const uint32_t r32 = rnd(rndCtx);
+        uint16_t reg = uint16_t((r32 ^ (r32 >> 16)) & 0xFFFFu);
+        if (__builtin_popcount(unsigned(reg)) < 4) reg ^= 0x5A3Cu;
         for (int row = 0; row < L; ++row) {
             const uint16_t outBit = reg & 1u; if (outBit) hitMask[row] |= uint16_t(1u << ti);
             uint16_t fb = outBit; if (mut > 0 && int(rnd(rndCtx) % 100u) < mut) fb ^= 1u;
@@ -579,16 +581,22 @@ void generateTuring(uint16_t* hitMask, int L, int numTracks, int param, RandFn r
 }
 void generateShiftRegister(uint16_t* hitMask, const Pattern& p, const SelRect& r, int col, int L, int numTracks, int param) {
     const int offset = clampi(param, 1, 8);
+    bool hasSrc = false;
     for (int row = 0; row < L; ++row) {
         const Step& src = p.tracks[r.t0].steps[r.s0 + row];
-        if (!((col == 0) ? (src.note >= 0) : (src.note >= 0 || src.fx[0].used() || src.fx[1].used()))) continue;
-        if (numTracks == 1) { if (row + offset < L) hitMask[row + offset] |= 1u; }
+        if ((col == 0) ? (src.note >= 0) : (src.note >= 0 || src.fx[0].used() || src.fx[1].used())) { hasSrc = true; break; }
+    }
+    for (int row = 0; row < L; ++row) {
+        const Step& src = p.tracks[r.t0].steps[r.s0 + row];
+        const bool trig = hasSrc ? ((col == 0) ? (src.note >= 0) : (src.note >= 0 || src.fx[0].used() || src.fx[1].used())) : ((row % 4) == 0);
+        if (!trig) continue;
+        if (numTracks == 1) { if (row + offset < L) hitMask[row + offset] |= 1u; if (row + 2 * offset < L) hitMask[row + 2 * offset] |= 1u; }
         else for (int ti = 0; ti < numTracks; ++ti) if (row + ti * offset < L) hitMask[row + ti * offset] |= uint16_t(1u << ti);
     }
 }
 void generateBounce(uint16_t* hitMask, int L, int numTracks, int param) {
     const float decay = float(clampi(param, 10, 95)) * 0.01f;
-    float pos = 0.0f, interval = L > 4 ? (float(L) / 3.0f) : 2.0f; if (interval < 2.0f) interval = 2.0f;
+    float pos = 0.0f, interval = L > 4 ? (float(L) / 4.0f) : 2.0f; if (interval < 2.0f) interval = 2.0f;
     int bounceIdx = 0, lastStep = -1;
     while (true) {
         int step = int(std::lround(pos)); if (step <= lastStep) step = lastStep + 1; if (step >= L) break;
@@ -602,21 +610,25 @@ void generateFibPrime(uint16_t* hitMask, int L, int numTracks, bool fib, int par
         if (fib ? isFib1Based(row + 1 + baseOff + ti) : isPrime1Based(row + 1 + baseOff + ti)) hitMask[row] |= uint16_t(1u << ti);
 }
 void generateAutomata(uint16_t* hitMask, int L, int numTracks, int param) {
-    const uint8_t rule = uint8_t(clampi(param, 0, 255)); uint16_t state = uint16_t(1u << (numTracks / 2));
+    const uint8_t rule = uint8_t(clampi(param, 0, 255));
+    const int w = numTracks < 8 ? 8 : numTracks;
+    uint16_t state = uint16_t(1u << (numTracks > 1 ? (numTracks / 2) : 4));
+    const uint16_t mask = (w >= 16) ? 0xFFFFu : uint16_t((1u << w) - 1u);
     for (int row = 0; row < L; ++row) {
-        hitMask[row] = state; uint16_t next = 0;
-        for (int ti = 0; ti < numTracks; ++ti) {
-            const uint8_t nb = uint8_t((((uint32_t(state) >> ((ti + numTracks - 1) % numTracks)) & 1u) << 2) | (((uint32_t(state) >> ti) & 1u) << 1) | ((uint32_t(state) >> ((ti + 1) % numTracks)) & 1u));
-            if ((rule >> nb) & 1u) next |= uint16_t(1u << ti);
+        hitMask[row] = uint16_t(state & ((numTracks >= 16) ? 0xFFFFu : ((1u << numTracks) - 1u)));
+        uint16_t next = 0;
+        for (int i = 0; i < w; ++i) {
+            const uint8_t nb = uint8_t((((uint32_t(state) >> ((i + w - 1) % w)) & 1u) << 2) | (((uint32_t(state) >> i) & 1u) << 1) | ((uint32_t(state) >> ((i + 1) % w)) & 1u));
+            if ((rule >> nb) & 1u) next |= uint16_t(1u << i);
         }
-        state = next;
+        state = next & mask;
     }
 }
 void generateClockDivider(uint16_t* hitMask, int L, int numTracks, int param) {
     const int mode = clampi(param, 1, 3);
-    static constexpr int kBin[8] = {1, 2, 4, 8, 16, 32, 64, 128}, kPrime[8] = {2, 3, 5, 7, 11, 13, 17, 19};
+    static constexpr int kBin[8] = {2, 4, 8, 16, 32, 64, 128, 256}, kPrime[8] = {2, 3, 5, 7, 11, 13, 17, 19};
     for (int row = 0; row < L; ++row) {
-        const int rot = (mode == 3 && numTracks > 1) ? ((row / 4) % numTracks) : 0;
+        const int rot = (mode == 3) ? ((numTracks > 1) ? ((row / 4) % numTracks) : ((row / 4) & 7)) : 0;
         for (int ti = 0; ti < numTracks; ++ti) {
             const int div = (mode == 2) ? kPrime[(ti + rot) & 7] : kBin[(ti + rot) & 7];
             if (div > 0 && (row % div) == 0) hitMask[row] |= uint16_t(1u << ti);
