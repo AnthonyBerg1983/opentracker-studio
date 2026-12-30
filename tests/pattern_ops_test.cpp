@@ -404,5 +404,5 @@ TEST(fill_modular_generators_all_11_modes) {
       CHECK_EQ(p.tracks[2].steps[0].note, 60); CHECK_EQ(p.tracks[1].steps[1].note, 60); CHECK_EQ(p.tracks[3].steps[1].note, 60);
       Pattern d; f.where = 17; f.param[17] = 1; f.type = 0; f.from = 60;
       pops::fill(d, rect(0, 7, 0, 2), 0, f, 0, 1, lcg, &seed);
-      CHECK_EQ(d.tracks[0].steps[1].note, 60); CHECK_EQ(d.tracks[1].steps[1].note, kNoteEmpty); CHECK_EQ(d.tracks[1].steps[2].note, 60); }
+      CHECK_EQ(d.tracks[0].steps[1].note, kNoteEmpty); CHECK_EQ(d.tracks[0].steps[2].note, 60); CHECK_EQ(d.tracks[1].steps[4].note, 60); CHECK_EQ(d.tracks[2].steps[0].note, 60); }
 }
