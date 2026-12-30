@@ -79,3 +79,11 @@ Scales **when** a track advances relative to the project tempo (`1X` = 1 step pe
 * **Multi-Bar Pads & Basslines (`K/ 4` / `K/ 8`):** Stretch a 16-step chord progression across 8 bars (`K/ 8`) while drums run at `K 1X`.
 * **Ratchet Fills (`K 2X` / `K 3X` / `K 4X`):** Switch a percussion track to `K 3X` or `K 4X` on the last two steps of a bar for rapid fills, then back to `K 1X` on Step 1.
 * **Proportional Step Timers:** `Gate Length` (`G`) and `Micro-Move` (`m`) automatically scale to each track active `stepMicros - 1` (11 microsteps at `4X`, 47 at `1X`, 383 at `/ 8`).
+
+---
+
+## 4. Per-Track Stop (`Q`) & Skip Step (`N`) (`v1.1.6`+)
+
+- **`Q` — Track Stop (`QOFF` / `QHLD`):** Halts an individual track's playhead at the end of the step while all other tracks continue playing. `QOFF` (`0`) cuts the active voice or MIDI note; `QHLD` (`1`) lets it sustain or decay naturally. Automatically resumes when the pattern loops or changes in Song mode.
+
+- **`N` — Skip Step (`NRND`, `N  1`–`N 16`):** Skips forward `1..16` steps immediately at the end of the current step (wrapping cleanly within the track's active loop bounds), or chooses a 50% probabilistic skip when set to `NRND` (`0`).

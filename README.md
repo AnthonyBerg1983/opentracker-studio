@@ -6,7 +6,7 @@ The intended purpose of this project is to build a personal tool for interfacing
 
 It contains no Polyend code, fonts, icons, or graphics, and is not affiliated with or endorsed by Polyend.
 
-> **User Manual & Feature Guides:** See **[`docs/MANUAL.md`](docs/MANUAL.md)** for complete hardware guides covering [Generative Pattern Fill & Step Nudging (`v1.1.5`)](docs/pattern_generators_design.md), [Per-Track Polymetric Sequencing (`Y`, `W`, `K`)](docs/polymeter_sequencer.md), [Low-Jitter MIDI TX Priority & `F7` Panic](docs/low_jitter_midi_tx.md), and [MIDI CC / NRPN / SysEx Templates & Presets](docs/midi_cc_sysex_templates.md).
+> **User Manual & Feature Guides:** See **[`docs/MANUAL.md`](docs/MANUAL.md)** for complete hardware guides covering [Generative Pattern Fill & Step Nudging (`v1.1.5`)](docs/pattern_generators_design.md), [Per-Track Polymetric Sequencing (`Y`, `W`, `K`, `Q`, `N`)](docs/polymeter_sequencer.md), [Low-Jitter MIDI TX Priority & `F7` Panic](docs/low_jitter_midi_tx.md), and [MIDI CC / NRPN / SysEx Templates & Presets](docs/midi_cc_sysex_templates.md).
 
 ---
 
@@ -24,7 +24,7 @@ Most hardware sequencers can send basic MIDI notes and simple knob turns (MIDI C
 
 - **Generative & Modular Pattern Fill Suite & Step Nudge (`v1.1.5`):**
   Break writer's block with 11 algorithmic Fill generators (Mutable Grids drum maps, Bernoulli gates, Turing Machine shift registers, Analog Shift Register echoes, gravity Bouncing Ball with sub-step `Micro-move` & `Volume` decay, Fibonacci, Prime, Wolfram Cellular Automata, and Clock Dividers) plus instant `Rec + Up / Down` step nudging with automatic `YEND` loop-boundary protection.
-- **Polymetric & Multi-Rate Sequencing Per Track (`Y`, `W`, `K`):**
+- **Polymetric & Multi-Rate Sequencing Per Track (`Y`, `W`, `K`, `Q`, `N`):**
   Break out of rigid, lock-step patterns. Set independent track lengths (`Y`), run individual tracks backward, in pendulum loops, or through 20 non-linear step patterns (`W`), and divide or multiply each track's clock speed (`K`)—all while keeping your master project tempo and outgoing MIDI clock rock-solid.
 - **Sequence "Un-Sequenceable" Vintage & Complex Synths (Real-Time SysEx & NRPN):**
   Many classic synthesizers—like the **Yamaha DX7** or **Roland Alpha Juno**—were built before modern MIDI standards existed. They don't respond to normal MIDI knobs; they only understand complex **SysEx** (System Exclusive) data packets with math checksums. Almost no standalone hardware sequencer can build and send these messages live per step. OpenTracker Studio calculates them on the fly, letting you automate a DX7 operator or sweep a high-resolution filter right from your tracker pattern lanes just like any normal effect.
@@ -48,7 +48,7 @@ Most hardware sequencers can send basic MIDI notes and simple knob turns (MIDI C
 - **Per-Track Pattern Playheads:** Displays real-time playback cursors across all visible tracks simultaneously during playback.
 - **USB Mass Storage Re-Entry Recovery:** Automatically clears stalled bulk endpoints and resets Bulk-Only Transport state when re-entering USB Storage mode after an un-ejected exit.
 
-### 2. Per-Track Polymetric & Multi-Rate Sequencer (`Y`, `W`, `K`)
+### 2. Per-Track Polymetric & Multi-Rate Sequencer (`Y`, `W`, `K`, `Q`, `N`)
 - **`Y` — Track Jump / Per-Track Last Step (`YEND`, `Y 1`–`Y128`):** Wrap any track back to step 1 (or selection start) early (`YEND`) for true polymeters, or jump to any 1-based step (`Y 1`–`Y128`), with queued per-track pattern commits on `YEND` / `Y 1` loop boundaries.
 - **`W` — Track Direction (`WFWD`–`WC20`):** 31 per-track playback modes: Forward (`WFWD`), Reverse (`WREV`), Pendulum (`WPNG` / `WPND`), Converge (`WCNV`), Diverge (`WDIV`), Alternating (`WALT`), Leapfrog (`WLEP`), Step Hold (`W 2X`), Pure Random (`WRND`), Drunk Walk (`WDRK`), and all 20 non-linear step tables (`WC 1`–`WC20`).
 - **`K` — Track Clock Rate (`K/ 8`–`K 4X`):** 9 per-track clock dividers and multipliers (`/ 8`, `/ 4`, `/ 3`, `/ 2`, `1X`, `3/2`, `2X`, `3X`, `4X`) with automatic proportional scaling for `Gate Length` (`G`) and `Micro-Move` (`m`), while keeping Song-mode pattern boundaries and `0xF8` MIDI Clock locked to project tempo.
@@ -81,15 +81,15 @@ Most hardware sequencers can send basic MIDI notes and simple knob turns (MIDI C
 
 ## Installation
 
-1. Download **`PolyendTrackerOTS115.ptf`** and **`Patches.zip`** from the [Latest Release](https://github.com).
-2. Copy **`PolyendTrackerOTS115.ptf`** into `/Firmware/` on your microSD card (keep the exact 24-character filename).
+1. Download **`PolyendTrackerOTS116.ptf`** and **`Patches.zip`** from the [Latest Release](https://github.com).
+2. Copy **`PolyendTrackerOTS116.ptf`** into `/Firmware/` on your microSD card (keep the exact 24-character filename).
 3. Copy **`build/sd-assets/System/grids_nodes.bin`** into `/System/grids_nodes.bin` on your microSD card to enable all 25 Grids drum maps (optional; falls back to built-in Node 1 if omitted).
 4. Extract the `Patches/MIDI/` folder from **`Patches.zip`** to the root of your microSD card.
-5. On your Polyend Tracker, open **Config > Firmware > Firmware update**, select **`PolyendTrackerOTS115.ptf`**, and confirm.
+5. On your Polyend Tracker, open **Config > Firmware > Firmware update**, select **`PolyendTrackerOTS116.ptf`**, and confirm.
 
 *(Tip: Keep your stock `PolyendTracker_1.9.2.ptf` in `/Firmware/` as a backup for emergency pinhole recovery.)*
 
-See [`CHANGELOG.md`](CHANGELOG.md) for the full version history across `v1.0.0`–`v1.1.5`.
+See [`CHANGELOG.md`](CHANGELOG.md) for the full version history across `v1.0.0`–`v1.1.6`.
 
 ---
 

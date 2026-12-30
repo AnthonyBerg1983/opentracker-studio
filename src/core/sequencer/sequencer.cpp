@@ -34,7 +34,7 @@ bool consumedBySequencer(uint8_t type) {
     switch (type) {
         case 0: case 1: case 2: case 3: case 4: case 5: case 6:
         case 8: case 9: case 10: case 11: case 12: case 13: case 14: case 15: case 16: case 17:
-        case 20: case 21: case 37: case 43: case 44: case 45:
+        case 20: case 21: case 37: case 43: case 44: case 45: case 46: case 47:
             return true;
         default:
             return false;
@@ -73,6 +73,9 @@ void Sequencer::clearPolymeterTransient(TrackState& tr) {
     tr.micro = 1;
     tr.jumpTarget = -1;
     tr.jumpWrapEnd = false;
+    tr.stopPending = false;
+    tr.stopCutVoice = false;
+    tr.skipSteps = 0;
 }
 
 void Sequencer::clearPolymeterRuntime(TrackState& tr) {
@@ -84,6 +87,7 @@ void Sequencer::clearPolymeterRuntime(TrackState& tr) {
     tr.pingPongBack = false;
     tr.initialDirectionApplied = false;
     tr.initialClockApplied = false;
+    tr.stopped = false;
 }
 
 void Sequencer::attach(ISequencerSink* sink, ISequencerHost* host, Project* project, Pattern* bufA,
@@ -646,7 +650,7 @@ void Sequencer::processTrack(int t) {
         tr.delayActive = false;
         handleNote(t, tr.delayed);
     }
-    if (tr.micro == 1) stepStart(t);
+    if (tr.micro == 1 && !tr.stopped) stepStart(t);
 
     // spec 03 §3.4 continuous processing.
     if (tr.arpActive && tr.arpCounter >= tr.arpPeriod) {
@@ -874,6 +878,15 @@ void Sequencer::stepStart(int t) {
                 if (v < 9) {
                     tr.stepMicros = kTrackStepMicros[v];  // {384, 192, 144, 96, 48, 32, 24, 16, 12}
                 }
+                break;
+            }
+            case 46: {  // TrackStop (Q)
+                tr.stopPending = true;
+                tr.stopCutVoice = (v == 0);
+                break;
+            }
+            case 47: {  // SkipStep (N)
+                tr.skipSteps = (v == 0) ? uint8_t(rng_.next() & 1u) : uint8_t(clampi(int(v), 1, 16));
                 break;
             }
             default:
@@ -1137,6 +1150,31 @@ void Sequencer::arpNext(int t) {
 // ---------------------------------------------------------------------------
 
 void Sequencer::advanceStep(int t) {
+    TrackState& tr = tracks_[t];
+    const int ls = loopStart();
+    if (breakPending_) {
+        clearPolymeterRuntime(tr);
+        tr.step = int16_t(ls);
+        if (pendNum_[t].load(std::memory_order_relaxed))
+            commitTrackPattern(t);
+        return;
+    }
+    if (tr.stopped) return;
+    if (tr.stopPending) {
+        const bool cut = tr.stopCutVoice;
+        clearPolymeterTransient(tr);
+        tr.stopped = true;
+        if (cut) noteOffTrack(t, NoteOffMode::Off);
+        return;
+    }
+    const int extraSkips = int(tr.skipSteps);
+    tr.skipSteps = 0;
+    advanceStepOnce(t);
+    for (int k = 0; k < extraSkips && !tr.stopped; ++k)
+        advanceStepOnce(t);
+}
+
+void Sequencer::advanceStepOnce(int t) {
     // spec 03 §1.4, spec 12 §C.2/§D [FW:0x11db4], docs/per_track_polymeter_design.md §3.
     TrackState& tr = tracks_[t];
     const int li = lastIndex(t);

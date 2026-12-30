@@ -83,7 +83,9 @@ const char* const kDescription[kFxListCount] = {
     "Jumps this track to step 1-128 after this step, or wraps back to step 1 when set to END (0).",   // 43 Track Jump
     "Sets this track's playback direction (FWD, REV, PNG, PND, CNV, DIV, ALT, LEP, 2X, RND, DRK, or C1-C20) until changed or Stop.",   // 44 Track Direction
     "Scales this track's step clock rate (/8 to 4X) relative to project tempo until changed or Stop.",   // 45 Track Clock
-    "Switches the synth slot to preset 1-8 for every track that plays it, until another Z, Stop or an edit of the slot's patch. 0 = the slot's own patch.",   // 46 Synth Preset
+    "Stops this track at the end of the step. OFF cuts the active voice or MIDI note; HLD lets it sustain.",   // 46 Track Stop
+    "Skips the next 1-16 steps immediately after this step. 0 chooses a random 50 percent skip.",   // 47 Skip Step
+    "Switches the synth slot to preset 1-8 for every track that plays it, until another Z, Stop or an edit of the slot's patch. 0 = the slot's own patch.",   // 48 Synth Preset
 };
 }  // namespace
 
@@ -174,6 +176,12 @@ void fxValueText(uint8_t type, uint8_t v, char out[5]) {
             std::snprintf(out, n, "%s", v < 9 ? kClock[v] : "---");
             return;
         }
+        case FxId::TrackStop:
+            std::snprintf(out, n, "%s", v == 0 ? "OFF" : "HLD");
+            return;
+        case FxId::SkipStep:
+            std::snprintf(out, n, v == 0 ? "RND" : "%3u", unsigned(v));
+            return;
         default: break;
     }
     std::snprintf(out, n, "%u", unsigned(v));

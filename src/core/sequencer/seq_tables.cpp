@@ -103,7 +103,9 @@ const Range kRanges[kFxListCount] = {
     {0, 128},  // 43 Track Jump
     {0, 30},   // 44 Track Direction
     {0, 8},    // 45 Track Clock
-    {0, 8},    // 46 Synth preset (list only)
+    {0, 1},    // 46 Track Stop
+    {0, 16},   // 47 Skip Step
+    {0, 8},    // 48 Synth preset (list only)
 };
 }  // namespace
 

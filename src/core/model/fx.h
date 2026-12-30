@@ -55,15 +55,17 @@ enum class FxId : uint8_t {
     TrackJump = 43,
     TrackDirection = 44,
     TrackClock = 45,
+    TrackStop = 46,
+    SkipStep = 47,
 };
 
-constexpr int kFxCount = 46;
+constexpr int kFxCount = 48;
 
 // [3.x] Z, the synth preset command. A step stores it as FX type 0 ("none" in
 // every firmware) with value kFxPresetCmdBase + n, n = 0 (the slot's own patch)
 // to kSynthPresetCount. kFxSynthPreset is its place in the FX lists and tables;
 // it is never written as a stored type byte.
-constexpr uint8_t kFxSynthPreset = 46;
+constexpr uint8_t kFxSynthPreset = 48;
 constexpr int kFxListCount = kFxCount + 1;
 constexpr uint8_t kFxPresetCmdBase = 0xD0;
 constexpr int kSynthPresetCount = 8;

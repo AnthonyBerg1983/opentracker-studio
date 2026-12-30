@@ -29,7 +29,7 @@ TEST(constants) {
 }
 
 TEST(fx_table) {
-    CHECK_EQ(kFxCount, 46);
+    CHECK_EQ(kFxCount, 48);
     CHECK_STR(fxInfo(FxId::None).name, "None");
     CHECK_STR(fxInfo(FxId::Tempo).name, "Tempo");
     CHECK_EQ(fxInfo(FxId::Tempo).minValue, 4);
@@ -47,9 +47,10 @@ TEST(fx_table) {
     CHECK(fxIdValid(42));
     CHECK(fxIdValid(43));
     CHECK(fxIdValid(45));
-    CHECK(!fxIdValid(46));
-    // Menu order is a permutation of 0..46 (kFxListCount == 47, kFxCount == 46, ids 43..45 are TrackJump/TrackDirection/TrackClock).
-    // Loop over kFxCount (46): indices 0..45. Index 46 (kFxSynthPreset) is checked in TEST(preset_cmd_helpers).
+    CHECK(fxIdValid(46));
+    CHECK(fxIdValid(47));
+    CHECK(!fxIdValid(48));
+    // The synth preset is virtual id 48 and is not stored as a step type.
     bool seen[kFxCount] = {};
     for (int i = 0; i < kFxCount; ++i) {
         CHECK(kFxMenuOrder[i] < kFxCount);
@@ -63,6 +64,8 @@ TEST(fx_table) {
     CHECK_EQ(kFxMenuOrder[43], 43);
     CHECK_EQ(kFxMenuOrder[44], 44);
     CHECK_EQ(kFxMenuOrder[45], 45);
+    CHECK_EQ(kFxMenuOrder[46], 46);
+    CHECK_EQ(kFxMenuOrder[47], 47);
 }
 
 TEST(track_fx_invalid_value_text_is_initialized) {
@@ -73,6 +76,14 @@ TEST(track_fx_invalid_value_text_is_initialized) {
     CHECK_STR(out, "---");
     fxValueText(uint8_t(FxId::TrackClock), 255, out);
     CHECK_STR(out, "---");
+    fxValueText(uint8_t(FxId::TrackStop), 0, out);
+    CHECK_STR(out, "OFF");
+    fxValueText(uint8_t(FxId::TrackStop), 1, out);
+    CHECK_STR(out, "HLD");
+    fxValueText(uint8_t(FxId::SkipStep), 0, out);
+    CHECK_STR(out, "RND");
+    fxValueText(uint8_t(FxId::SkipStep), 16, out);
+    CHECK_STR(out, " 16");
 }
 
 TEST(step_clear_keeps_values) {
@@ -199,9 +210,9 @@ TEST(preset_cmd_helpers) {
     CHECK_EQ(kFxListCount, kFxCount + 1);
     CHECK_EQ(int(fxInfo(kFxSynthPreset).symbol), int('Z'));
     CHECK_EQ(int(kFxMenuOrder[kFxListCount - 1]), int(kFxSynthPreset));
-    // kFxMenuOrder[kFxCount - 1] is index 45 (since kFxCount == 46), which is TrackClock.
+    // kFxMenuOrder[kFxCount - 1] is SkipStep; the virtual Synth Preset follows it.
     // The stock list unchanged: kFxMenuOrder[42] == 13 (BreakPattern).
-    CHECK_EQ(int(kFxMenuOrder[kFxCount - 1]), int(uint8_t(FxId::TrackClock)));
+    CHECK_EQ(int(kFxMenuOrder[kFxCount - 1]), int(uint8_t(FxId::SkipStep)));
     for (int n = 0; n <= kSynthPresetCount; ++n) {
         const uint8_t v = uint8_t(kFxPresetCmdBase + n);
         CHECK(isPresetCmd(0, v));

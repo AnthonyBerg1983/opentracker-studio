@@ -266,6 +266,10 @@ TEST(step_fx_type_traverses_track_fx_before_preset_and_wraps_to_none) {
     pops::stepFxType(p, r, 2, 1);
     CHECK_EQ(int(fxAt(p, 2).type), int(uint8_t(FxId::TrackClock)));
     pops::stepFxType(p, r, 2, 1);
+    CHECK_EQ(int(fxAt(p, 2).type), int(uint8_t(FxId::TrackStop)));
+    pops::stepFxType(p, r, 2, 1);
+    CHECK_EQ(int(fxAt(p, 2).type), int(uint8_t(FxId::SkipStep)));
+    pops::stepFxType(p, r, 2, 1);
     CHECK(isZ(fxAt(p, 2), 0));
     CHECK_EQ(pops::fxOrderIndex(kFxSynthPreset), kFxListCount - 1);
     pops::stepFxType(p, r, 2, 1);
@@ -273,7 +277,7 @@ TEST(step_fx_type_traverses_track_fx_before_preset_and_wraps_to_none) {
     CHECK(!isPresetCmd(fxAt(p, 2).type, fxAt(p, 2).value));
     pops::writeFxType(p, r, 2, kFxSynthPreset);
     pops::stepFxType(p, r, 2, -1);
-    CHECK_EQ(int(fxAt(p, 2).type), int(uint8_t(FxId::TrackClock)));
+    CHECK_EQ(int(fxAt(p, 2).type), int(uint8_t(FxId::SkipStep)));
 }
 
 TEST(clear_cols_zeroes_preset_cmd_in_every_mode) {

@@ -283,6 +283,10 @@ private:
         bool jumpWrapEnd = false;
         bool initialDirectionApplied = false;
         bool initialClockApplied = false;
+        bool stopPending = false;
+        bool stopCutVoice = false;
+        bool stopped = false;
+        uint8_t skipSteps = 0;
         // Track FX play mode (per-step override of global play mode)
         uint8_t fxPlayMode = 0;
         // Pendulum state: direction flag (PNG/PND modes)
@@ -310,6 +314,7 @@ private:
     void stepStart(int t);
     void handleNote(int t, Pending& p);
     void advanceStep(int t);
+    void advanceStepOnce(int t);
     void patternEnd();
     void swapBuffers();
     void afterSwap();

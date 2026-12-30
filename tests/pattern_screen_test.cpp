@@ -97,7 +97,7 @@ TEST(z_from_a_pad_and_the_last_fx_type_stays_a_stored_type) {
     h.tap(btn::Rec);
     h.tap(btn::Fx1);
     h.down(btn::Fx1);
-    h.pad(kFxListCount - 1);
+    h.enc(kFxSynthPreset);  // Z is the virtual item after the 48 stored FX types
     h.up(btn::Fx1);
     const StepFx& f = a.pattern().tracks[0].steps[0].fx[fxSlotForColumn(2)];
     CHECK(isPresetCmd(f.type, f.value));

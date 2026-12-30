@@ -2968,6 +2968,44 @@ TEST(polymeter_clock_rates) {
     }
 }
 
+TEST(track_stop_and_skip_step) {
+    {
+        Rig r(120.0f);
+        fourStepNotes(r);
+        r.seq.currentPattern()->tracks[0].lastStep = 3;
+        r.fxB(0, 0, uint8_t(FxId::TrackStop), 0);  // QOFF
+        r.seq.play(0);
+        CHECK(recordTrackSteps(r, 0, 1) == std::vector<int>({0}));
+        r.blocks(20);
+        CHECK(r.sink.of(Ev::NoteOff, 0).size() == 1u);
+    }
+    {
+        Rig r(120.0f);
+        fourStepNotes(r);
+        r.seq.currentPattern()->tracks[0].lastStep = 3;
+        r.fxB(0, 0, uint8_t(FxId::TrackStop), 1);  // QHLD
+        r.seq.play(0);
+        CHECK(recordTrackSteps(r, 0, 1) == std::vector<int>({0}));
+        r.blocks(20);
+        CHECK(r.sink.of(Ev::NoteOff, 0).empty());
+    }
+    {
+        Rig r(120.0f);
+        fourStepNotes(r);
+        r.seq.currentPattern()->tracks[0].lastStep = 3;
+        r.fxB(0, 0, uint8_t(FxId::SkipStep), 2);
+        r.seq.play(0);
+        const auto steps = recordTrackSteps(r, 0, 4);
+        CHECK_EQ(int(steps.size()), 4);
+        if (steps.size() == 4) {
+            CHECK_EQ(steps[0], 0);
+            CHECK_EQ(steps[1], 3);
+            CHECK_EQ(steps[2], 0);
+            CHECK_EQ(steps[3], 3);
+        }
+    }
+}
+
 TEST(polymeter_track0_clock_rates_preserve_song_preload) {
     for (uint8_t rate = 0; rate < 9; ++rate) {
         Rig r(120.0f);

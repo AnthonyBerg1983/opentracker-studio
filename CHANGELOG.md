@@ -2,6 +2,20 @@
 
 All notable changes to **OpenTracker Studio** are documented in this file.
 
+## - 2026-12-30 (`v1.1.6` / `PolyendTrackerOTS116.ptf`)
+
+
+### Per-Track Stop (`Q`) & Skip Step (`N`) Sequencer FX Commands
+
+
+### Added
+
+- **`Q` — Track Stop (`FxId::TrackStop = 46`, `QOFF` / `QHLD`):** Halts an individual track's playhead at the end of the step while other tracks keep playing (`QOFF` cuts active voices/MIDI notes; `QHLD` lets notes sustain), resuming automatically on pattern restart or Song advance.
+
+- **`N` — Skip Step (`FxId::SkipStep = 47`, `NRND` / `N  1`–`N 16`):** Advances the track's playhead over the next `1..16` rows (or a 50% probabilistic skip on `NRND`) within active per-track loop bounds.
+
+---
+
 ## - 2026-12-30 (`v1.1.5` / `PolyendTrackerOTS115.ptf`)
 
 
