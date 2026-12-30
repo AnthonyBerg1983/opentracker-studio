@@ -955,6 +955,29 @@ TEST(fill_popup_modular_generators_cycle_and_apply) {
     h.tap(btn::F8); CHECK(!p.fillOpen); CHECK_EQ(a.pattern().tracks[0].steps[0].note, 36);
 }
 
+TEST(fill_popup_reads_selected_grids_node_from_sd) {
+    Harness h;
+    App& a = *h.app;
+    PatternScreen& p = pe(h);
+    pops::setLength(a.pattern(), 16);
+    auto& nodeFile = h.fs.files["/System/grids_nodes.bin"];
+    nodeFile.resize(2400);
+    nodeFile[96 + 3] = 255;
+
+    h.down(btn::Shift);
+    for (int i = 0; i < 3; ++i) h.tap(btn::Down);
+    h.up(btn::Shift);
+    CHECK_EQ(p.target().s1, 3);
+    h.tap(btn::Rec);
+    h.tap(btn::F4);
+    p.fill[0].where = 7;
+    p.fill[0].param[7] = 2;
+    h.tap(btn::F8);
+
+    CHECK_EQ(a.pattern().tracks[0].steps[0].note, kNoteEmpty);
+    CHECK_EQ(a.pattern().tracks[0].steps[3].note, 36);
+}
+
 TEST(fill_popup_all_generator_parameters_and_prime_undo) {
     Harness h;
     App& a = *h.app;

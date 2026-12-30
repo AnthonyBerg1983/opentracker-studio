@@ -158,7 +158,7 @@ TEST(fill_window_lists_and_labels) {
     // Down steps down the Where list.
     h.tap(btn::Down);
     CHECK_EQ(p.fill[0].where, 1);
-    p.fill[0].where = 6;
+    p.fill[0].where = int16_t(pops::fillWhereCount() - 1);
     h.tap(btn::F1);
     h.tap(btn::F2);   // F1 re-press wrapped Where to 0 -> F2 blank, ignored
     CHECK_EQ(p.fillField, 0);

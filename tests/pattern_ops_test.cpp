@@ -1,5 +1,6 @@
 // Pattern edit operations (spec 06 §1.6-§1.11) and the undo ring (spec 05 §5.1).
 #include <array>
+#include <cstring>
 #include <vector>
 
 #include "test.h"
@@ -7,6 +8,7 @@
 #include "app/pattern_ops.h"
 #include "app/undo.h"
 #include "sequencer/seq_tables.h"
+#include "mem_storage.h"
 
 using namespace ot;
 
@@ -425,6 +427,35 @@ uint32_t scriptedRandom(void* ctx) {
 
 uint32_t zeroRandom(void*) { return 0; }
 
+struct GridStorage : MemStorage {
+    bool failOpen = false;
+    bool failSeek = false;
+    bool failRead = false;
+    uint32_t maxRead = 96;
+    int opens = 0;
+    int reads = 0;
+    int seeks = 0;
+    int closes = 0;
+
+    Handle open(const char* path, OpenMode mode) override {
+        ++opens;
+        return failOpen ? -1 : MemStorage::open(path, mode);
+    }
+    int32_t read(Handle h, void* dst, uint32_t len) override {
+        ++reads;
+        if (failRead) return -1;
+        return MemStorage::read(h, dst, len < maxRead ? len : maxRead);
+    }
+    bool seek(Handle h, uint32_t pos) override {
+        ++seeks;
+        return !failSeek && MemStorage::seek(h, pos);
+    }
+    void close(Handle h) override {
+        ++closes;
+        MemStorage::close(h);
+    }
+};
+
 struct Generated {
     std::array<uint16_t, kStepCount> hits{};
     std::array<uint16_t, kStepCount> accents{};
@@ -447,20 +478,92 @@ bool member(int n, const std::initializer_list<int>& values) {
 }
 }  // namespace
 
+TEST(fill_grids_sd_offload_and_conditional_fallback) {
+    constexpr const char* kPath = "/System/grids_nodes.bin";
+    auto fillGrid = [](Pattern& p, IStorage* storage, int node = 2) {
+        pops::FillParams f;
+        f.where = 7;
+        f.param[7] = int16_t(node);
+        f.type = 0;
+        f.from = 60;
+        pops::fill(p, rect(0, 31, 0, 0), 0, f, 0, 1, zeroRandom, nullptr, storage);
+    };
+    auto checkDefaultNode = [&](IStorage* storage) {
+        Pattern p;
+        fillGrid(p, storage);
+        CHECK_EQ(p.tracks[0].steps[0].note, 60);
+        CHECK_EQ(p.tracks[0].steps[2].note, kNoteEmpty);
+    };
+
+    // A: no storage is supplied.
+    checkDefaultNode(nullptr);
+
+    // B: the file cannot be opened.
+    GridStorage missing;
+    missing.failOpen = true;
+    checkDefaultNode(&missing);
+    CHECK_EQ(missing.opens, 1);
+    CHECK_EQ(missing.closes, 0);
+
+    // C: a truncated file is rejected and the opened handle is closed.
+    GridStorage shortFile;
+    shortFile.files[kPath] = std::vector<uint8_t>(2399, 0);
+    checkDefaultNode(&shortFile);
+    CHECK_EQ(shortFile.closes, 1);
+    CHECK_EQ(shortFile.seeks, 0);
+
+    // D: failed seek falls back and still closes the handle.
+    GridStorage seekFailure;
+    seekFailure.files[kPath] = std::vector<uint8_t>(2400, 0);
+    seekFailure.failSeek = true;
+    checkDefaultNode(&seekFailure);
+    CHECK_EQ(seekFailure.closes, 1);
+
+    // E: a read error falls back and still closes the handle.
+    GridStorage readFailure;
+    readFailure.files[kPath] = std::vector<uint8_t>(2400, 0);
+    readFailure.failRead = true;
+    checkDefaultNode(&readFailure);
+    CHECK_EQ(readFailure.closes, 1);
+
+    // F: short successful reads are accumulated to the complete node.
+    GridStorage partial;
+    partial.files[kPath] = std::vector<uint8_t>(2400, 0);
+    partial.files[kPath][96 + 3] = 255;
+    partial.maxRead = 24;
+    Pattern partialPattern;
+    fillGrid(partialPattern, &partial);
+    CHECK_EQ(partialPattern.tracks[0].steps[0].note, kNoteEmpty);
+    CHECK_EQ(partialPattern.tracks[0].steps[3].note, 60);
+    CHECK_EQ(partial.reads, 4);
+    CHECK_EQ(partial.closes, 1);
+
+    // G: node 25 uses the last valid 96-byte offset in the asset.
+    GridStorage lastNode;
+    lastNode.files[kPath] = std::vector<uint8_t>(2400, 0);
+    lastNode.files[kPath][24 * 96 + 4] = 255;
+    Pattern lastPattern;
+    fillGrid(lastPattern, &lastNode, 25);
+    CHECK_EQ(lastPattern.tracks[0].steps[0].note, kNoteEmpty);
+    CHECK_EQ(lastPattern.tracks[0].steps[4].note, 60);
+    CHECK_EQ(lastNode.closes, 1);
+}
+
 TEST(fill_descriptor_bounds_and_grids_channels) {
     CHECK_EQ(pops::fillWhereCount(), 18);
-    for (int mode : {-100, -1, 0, 6, 18, 19, 100}) CHECK(pops::fillGenDesc(mode) == nullptr);
-    for (int mode = 7; mode <= 17; ++mode) {
+    for (int mode : {-100, -1, 18, 19, 100}) CHECK(pops::fillGenDesc(mode) == nullptr);
+    for (int mode = 0; mode <= 17; ++mode) {
         const auto* d = pops::fillGenDesc(mode);
         CHECK(d != nullptr);
         if (!d) continue;
-        CHECK(d->fn != nullptr);
+        CHECK_EQ(d->fn != nullptr, mode >= 7);
         CHECK(d->paramMin <= d->paramDefault && d->paramDefault <= d->paramMax);
     }
     Pattern p;
     for (int mode = 7; mode <= 9; ++mode) {
         const Generated one = generate(p, rect(0, 63, 0, 0), mode, 1);
         const Generated rotated = generate(p, rect(0, 63, 2, 4), mode, 1);
+        const Generated twoTracks = generate(p, rect(0, 63, 0, 1), mode, 1);
         for (int row = 0; row < 32; ++row) {
             const bool hit = mode == 7 ? member(row, {0, 6, 12, 16, 18, 20, 24, 28})
                            : mode == 8 ? member(row, {0, 2, 6, 8, 14, 18, 22, 24, 28})
@@ -472,6 +575,11 @@ TEST(fill_descriptor_bounds_and_grids_channels) {
             CHECK_EQ(one.accents[row], accent ? 1 : 0);
             CHECK_EQ(one.hits[row], one.hits[row + 32]);
             CHECK_EQ(one.accents[row], one.accents[row + 32]);
+            for (int ti = 0; ti < 2; ++ti) {
+                const Generated channel = generate(p, rect(0, 63, 0, 0), 7 + (mode - 7 + ti) % 3, 1);
+                CHECK_EQ((twoTracks.hits[row] >> ti) & 1, channel.hits[row]);
+                CHECK_EQ((twoTracks.accents[row] >> ti) & 1, channel.accents[row]);
+            }
             for (int ti = 0; ti < 3; ++ti) {
                 const Generated channel = generate(p, rect(0, 63, 0, 0), 7 + (mode - 7 + ti) % 3, 1);
                 CHECK_EQ((rotated.hits[row] >> ti) & 1, channel.hits[row]);
@@ -486,8 +594,13 @@ TEST(fill_descriptor_bounds_and_grids_channels) {
     CHECK_EQ(p.tracks[0].steps[40].fx[0].value, 90);
     CHECK_EQ(p.tracks[0].steps[2].fx[0].value, 30);
     Pattern threshold;
+    MemStorage threshSd;
+    auto& nodeBin = threshSd.files["/System/grids_nodes.bin"];
+    nodeBin.resize(2400, 0);
+    nodeBin[96 + 64 + 12] = 191;
+    nodeBin[96 + 64 + 28] = 223;
     f.where = 9; f.param[9] = 2;
-    pops::fill(threshold, rect(0, 31, 0, 0), 2, f, 0, 1, zeroRandom, nullptr);
+    pops::fill(threshold, rect(0, 31, 0, 0), 2, f, 0, 1, zeroRandom, nullptr, &threshSd);
     CHECK_EQ(threshold.tracks[0].steps[12].fx[0].value, 30);  // weight 191
     CHECK_EQ(threshold.tracks[0].steps[28].fx[0].value, 90);  // weight 223
 }

@@ -269,6 +269,19 @@ patches:
 .PHONY: patches
 
 # Desktop simulator (sim/README.md).
-sim:
+GRIDS_BIN_SIM := build/sim-sd/System/grids_nodes.bin
+GRIDS_BIN_SD := build/sd-assets/System/grids_nodes.bin
+
+$(GRIDS_BIN_SIM): tools/gen_grids_bin.py
+	python3 tools/gen_grids_bin.py
+
+$(GRIDS_BIN_SD): $(GRIDS_BIN_SIM)
+	@mkdir -p $(@D)
+	cp $< $@
+
+.PHONY: grids-bin
+grids-bin: $(GRIDS_BIN_SIM) $(GRIDS_BIN_SD)
+
+sim: $(GRIDS_BIN_SIM)
 	$(MAKE) -C sim
 .PHONY: sim
