@@ -734,7 +734,8 @@ void fill(Pattern& p, const SelRect& r, int col, const FillParams& f, uint8_t ro
                 addFx(FxId::Volume, bounceVol[row]);
             } else if (col == 1) {
                 const uint8_t ins = mapInstrument(t, clampi(v, 0, kInstrumentCount - 1));
-                if (st.note < 0 && isSampleInstrument(ins)) st.note = 60; st.instrument = ins;
+                if (st.note < 0 && isSampleInstrument(ins)) st.note = 60;
+                st.instrument = ins;
             } else {
                 StepFx& fx = st.fx[fxSlotForColumn(col)];
                 uint8_t type = (f.scaleOrFx < 0) ? kFxMenuOrder[rand(2, kFxCount - 2)] : kFxMenuOrder[clampi(f.scaleOrFx, 0, kFxCount - 1)];
