@@ -2,7 +2,7 @@
 
 All notable changes to **OpenTracker Studio** are documented in this file.
 
-## - 2026-12-29 (`v1.1.3` / `PolyendTrackerOTS113.ptf`)
+## - 2026-12-29 (`v1.1.4` / `PolyendTrackerOTS114.ptf`)
 
 
 ### Generative & Modular Pattern Fill Suite, Step Nudge & SD Grids Offload
