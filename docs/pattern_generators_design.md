@@ -36,30 +36,23 @@ If `/System/grids_nodes.bin` is missing, < 2,400 bytes, or unreadable, `Grids Ch
 ## 3. Modular Fill Generators (`F4` Fill -> `F1` Where?)
 
 | Mode (`Where?`) | `F2` Param | Range | Default | Behavior |
-
 | :--- | :--- | :---: | :---: | :--- |
-
 | **Grids Ch1** | `Map` | 1..25 | 1 | 32-step Grids drum map starting on Ch 1 (Kick); rotates Ch1->Ch2->Ch3 across tracks; accented hits (w >= 192) map to `To` in `From-To` mode. |
-
 | **Grids Ch2** | `Map` | 1..25 | 1 | Same 25-node 32-step engine starting on Ch 2 (Snare). |
-
 | **Grids Ch3** | `Map` | 1..25 | 1 | Same 25-node 32-step engine starting on Ch 3 (Hi-Hat). |
-
 | **Bernoulli** | `Prob` | 1..99 % | 70 % | Mutually exclusive coin-toss routing across selected tracks (from Track 1 triggers or an even 8th-note pulse grid). |
-
 | **Turing** | `Mutate` | 0..100 % | 15 % | 16-bit circular shift register per track; 0% locks a 16-step phrase, >0% flips feedback bits probabilistically. |
-
 | **Shift Reg** | `Offset` | 1..8 | 1 | Analog shift register echoing Track 1 triggers (or quarter-note grid) at +Offset & +2*Offset on 1 track, or cascading across tracks. |
-
 | **Bounce** | `Decay` | 10..95 % | 70 % | FPU gravity interval decay (L/4 initial spacing, 1-step floor) rotating across selected tracks. |
-
 | **Fibonacci** | `Offset` | 0..15 | 0 | 1-based Fibonacci positions (1, 2, 3, 5, 8, 13, 21, 34...) shifted by Offset + trackIndex. |
-
 | **Prime** | `Offset` | 0..15 | 0 | 1-based Prime positions (2, 3, 5, 7, 11, 13, 17, 19, 23...) shifted by Offset + trackIndex. |
-
 | **Automata** | `Rule` | 0..255 | 30 | 1D Wolfram ring evolution (minimum 8-cell width; e.g. Rules 30, 90, 110, 150). |
-
 | **Clk Div** | `Mode` | Bin/Prime/Rot | Bin | Divider stack: `Bin` (/2..256), `Prime` (/2..19), or `Rot` (rotates Bin lanes every 4 steps). |
+
+For Note fills, Bounce writes fractional step delays as Micro-move (`m`) into
+the first free FX slot. Existing FX are preserved; if both slots are occupied,
+the note is written without a new delay. Playback is quantized to sequencer
+microsteps. Instrument and FX fills do not add Micro-move.
 
 
 ## 4. Adding New Generators (`FillGenDesc`)

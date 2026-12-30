@@ -573,11 +573,18 @@ void generateShiftRegister(GenContext& ctx) {
 }
 void generateBounce(GenContext& ctx) {
     const float decay = float(clampi(ctx.param, 10, 95)) * 0.01f;
-    float pos = 0.0f, interval = ctx.rows > 4 ? (float(ctx.rows) / 4.0f) : 2.0f; if (interval < 2.0f) interval = 2.0f;
+    float pos = 0.0f;
+    float interval = ctx.rows > 4 ? (float(ctx.rows) / 4.0f) : 2.0f;
+    if (interval < 2.0f) interval = 2.0f;
     int bounceIdx = 0, lastStep = -1;
     while (true) {
-        int step = int(std::lround(pos)); if (step <= lastStep) step = lastStep + 1; if (step >= ctx.rows) break;
+        int step = int(std::floor(pos));
+        float frac = pos - float(step);
+        if (step <= lastStep) { step = lastStep + 1; frac = 0.0f; }
+        if (step >= ctx.rows) break;
         lastStep = step; ctx.hitMask[step] |= uint16_t(1u << (bounceIdx % ctx.numTracks));
+        if (ctx.microMove)
+            ctx.microMove[step] = uint8_t(clampi(int(std::lround(frac * 100.0f)), 0, 99));
         pos += interval; interval *= decay; if (interval < 1.0f) interval = 1.0f; ++bounceIdx;
     }
 }
@@ -669,8 +676,9 @@ void fill(Pattern& p, const SelRect& r, int col, const FillParams& f, uint8_t ro
     const int param = desc ? clampi(f.param[f.where], desc->paramMin, desc->paramMax) : 1;
     const bool generated = desc && desc->fn;   // stock modes 0..6 have no generator
     uint16_t hitMask[kStepCount] = {}, accentMask[kStepCount] = {};
+    uint8_t microMove[kStepCount] = {};
     if (generated) {
-        GenContext ctx{p, r, col, L, numTracks, f.where, param, rootNote, curInstr, rnd, rndCtx, storage, hitMask, accentMask};
+        GenContext ctx{p, r, col, L, numTracks, f.where, param, rootNote, curInstr, rnd, rndCtx, storage, hitMask, accentMask, microMove};
         desc->fn(ctx);
     }
     for (int t = r.t0; t <= r.t1; ++t) {
@@ -706,7 +714,17 @@ void fill(Pattern& p, const SelRect& r, int col, const FillParams& f, uint8_t ro
             if (col == 0) {
                 int n = snap(v);
                 if (f.type == 2) for (int tries = 0; tries < 100 && !isInScale(n, rootNote, uint8_t(f.scaleOrFx)); ++tries) n = rand(f.from < f.to ? f.from : f.to, f.from < f.to ? f.to : f.from);
-                if (st.note < 0) st.instrument = mapInstrument(t, curInstr); st.note = int8_t(clampi(n, 0, 127));
+                if (st.note < 0) st.instrument = mapInstrument(t, curInstr);
+                st.note = int8_t(clampi(n, 0, 127));
+                // [I] Bounce stores fractional note timing in the first free FX slot.
+                if (microMove[row] > 0) {
+                    for (int slot = 0; slot < kFxPerStep; ++slot) {
+                        if (!st.fx[slot].used()) {
+                            st.fx[slot] = StepFx{uint8_t(FxId::MicroMove), microMove[row]};
+                            break;
+                        }
+                    }
+                }
             } else if (col == 1) {
                 const uint8_t ins = mapInstrument(t, clampi(v, 0, kInstrumentCount - 1));
                 if (st.note < 0 && isSampleInstrument(ins)) st.note = 60; st.instrument = ins;

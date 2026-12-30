@@ -87,6 +87,7 @@ struct GenContext {
     IStorage* storage;
     uint16_t* hitMask;
     uint16_t* accentMask;
+    uint8_t* microMove = nullptr;
 };
 
 using GenFn = void (*)(GenContext& ctx);

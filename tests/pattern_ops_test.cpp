@@ -686,6 +686,68 @@ TEST(fill_bounce_short_and_long_decay_floor) {
     }
 }
 
+TEST(fill_bounce_writes_substep_micromove_timing) {
+    Pattern p;
+    pops::FillParams f;
+    f.where = 13; f.param[13] = 70; f.type = 0; f.from = 60;
+    pops::fill(p, rect(0, 15, 0, 0), 0, f, 0, 1, zeroRandom, nullptr);
+    CHECK_EQ(p.tracks[0].steps[0].note, 60);
+    CHECK(!p.tracks[0].steps[0].fx[0].used());
+    CHECK_EQ(p.tracks[0].steps[4].note, 60);
+    CHECK(!p.tracks[0].steps[4].fx[0].used());
+    CHECK_EQ(p.tracks[0].steps[6].note, 60);
+    CHECK_EQ(p.tracks[0].steps[6].fx[0].type, uint8_t(FxId::MicroMove));
+    CHECK_EQ(p.tracks[0].steps[6].fx[0].value, 80);
+    CHECK_EQ(p.tracks[0].steps[8].note, 60);
+    CHECK_EQ(p.tracks[0].steps[8].fx[0].type, uint8_t(FxId::MicroMove));
+    CHECK_EQ(p.tracks[0].steps[8].fx[0].value, 76);
+    CHECK_EQ(p.tracks[0].steps[7].note, kNoteEmpty);
+}
+
+TEST(fill_bounce_preserves_occupied_fx_slots) {
+    Pattern p;
+    const StepFx volume{uint8_t(FxId::Volume), 70};
+    p.tracks[0].steps[6].fx[0] = volume;
+    p.tracks[0].steps[8].fx[0] = volume;
+    p.tracks[0].steps[8].fx[1] = volume;
+    pops::FillParams f;
+    f.where = 13; f.param[13] = 70; f.from = 60;
+    pops::fill(p, rect(0, 15, 0, 0), 0, f, 0, 1, zeroRandom, nullptr);
+    CHECK_EQ(p.tracks[0].steps[6].fx[0].type, volume.type);
+    CHECK_EQ(p.tracks[0].steps[6].fx[0].value, volume.value);
+    CHECK_EQ(p.tracks[0].steps[6].fx[1].type, uint8_t(FxId::MicroMove));
+    CHECK_EQ(p.tracks[0].steps[6].fx[1].value, 80);
+    CHECK_EQ(p.tracks[0].steps[8].note, 60);
+    for (const StepFx& fx : p.tracks[0].steps[8].fx) {
+        CHECK_EQ(fx.type, volume.type);
+        CHECK_EQ(fx.value, volume.value);
+    }
+}
+
+TEST(fill_bounce_multitrack_and_fx_column) {
+    Pattern p;
+    pops::FillParams f;
+    f.where = 13; f.param[13] = 70; f.from = 60;
+    pops::fill(p, rect(2, 17, 1, 3), 0, f, 0, 1, zeroRandom, nullptr);
+    CHECK_EQ(p.tracks[3].steps[8].note, 60);
+    CHECK_EQ(p.tracks[3].steps[8].fx[0].type, uint8_t(FxId::MicroMove));
+    CHECK_EQ(p.tracks[3].steps[8].fx[0].value, 80);
+    CHECK_EQ(p.tracks[1].steps[8].note, kNoteEmpty);
+
+    const StepFx volume{uint8_t(FxId::Volume), 70};
+    f.scaleOrFx = int16_t(pops::fxOrderIndex(volume.type));
+    for (int col : {2, 3}) {
+        Pattern effects;
+        const int slot = col - 2;
+        effects.tracks[0].steps[6].fx[1 - slot] = volume;
+        pops::fill(effects, rect(0, 15, 0, 0), col, f, 0, 1, zeroRandom, nullptr);
+        CHECK_EQ(effects.tracks[0].steps[6].fx[slot].type, volume.type);
+        CHECK_EQ(effects.tracks[0].steps[6].fx[slot].value, 60);
+        CHECK_EQ(effects.tracks[0].steps[6].fx[1 - slot].type, volume.type);
+        CHECK_EQ(effects.tracks[0].steps[6].fx[1 - slot].value, volume.value);
+    }
+}
+
 TEST(fill_fibonacci_and_prime_offsets_and_track_phase) {
     Pattern p;
     for (int mode : {14, 15}) {
