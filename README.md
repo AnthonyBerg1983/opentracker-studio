@@ -6,7 +6,7 @@ The intended purpose of this project is to build a personal tool for interfacing
 
 It contains no Polyend code, fonts, icons, or graphics, and is not affiliated with or endorsed by Polyend.
 
-> **User Manual & Feature Guides:** See **[`docs/MANUAL.md`](docs/MANUAL.md)** for complete hardware guides covering [Generative Pattern Fill & Step Nudging (`v1.1.4`)](docs/pattern_generators_design.md), [Per-Track Polymetric Sequencing (`Y`, `W`, `K`)](docs/polymeter_sequencer.md), [Low-Jitter MIDI TX Priority & `F7` Panic](docs/low_jitter_midi_tx.md), and [MIDI CC / NRPN / SysEx Templates & Presets](docs/midi_cc_sysex_templates.md).
+> **User Manual & Feature Guides:** See **[`docs/MANUAL.md`](docs/MANUAL.md)** for complete hardware guides covering [Generative Pattern Fill & Step Nudging (`v1.1.5`)](docs/pattern_generators_design.md), [Per-Track Polymetric Sequencing (`Y`, `W`, `K`)](docs/polymeter_sequencer.md), [Low-Jitter MIDI TX Priority & `F7` Panic](docs/low_jitter_midi_tx.md), and [MIDI CC / NRPN / SysEx Templates & Presets](docs/midi_cc_sysex_templates.md).
 
 ---
 
@@ -22,7 +22,7 @@ Most hardware sequencers can send basic MIDI notes and simple knob turns (MIDI C
 
 **OpenTracker Studio turns your Polyend Tracker into a dedicated brain and knob-box for your entire hardware studio:**
 
-- **Generative & Modular Pattern Fill Suite & Step Nudge (`v1.1.4`):**
+- **Generative & Modular Pattern Fill Suite & Step Nudge (`v1.1.5`):**
   Break writer's block with 11 algorithmic Fill generators (Mutable Grids drum maps, Bernoulli gates, Turing Machine shift registers, Analog Shift Register echoes, gravity Bouncing Ball with sub-step `Micro-move` & `Volume` decay, Fibonacci, Prime, Wolfram Cellular Automata, and Clock Dividers) plus instant `Rec + Up / Down` step nudging with automatic `YEND` loop-boundary protection.
 - **Polymetric & Multi-Rate Sequencing Per Track (`Y`, `W`, `K`):**
   Break out of rigid, lock-step patterns. Set independent track lengths (`Y`), run individual tracks backward, in pendulum loops, or through 20 non-linear step patterns (`W`), and divide or multiply each track's clock speed (`K`)—all while keeping your master project tempo and outgoing MIDI clock rock-solid.
@@ -37,15 +37,16 @@ Most hardware sequencers can send basic MIDI notes and simple knob turns (MIDI C
 
 ---
 
-## Key Features in OpenTracker Studio (`v1.1.4`)
+## Key Features in OpenTracker Studio (`v1.1.5`)
 
-### 1. Generative & Modular Pattern Fill Suite, Step Nudge & Per-Track Playheads (`v1.1.4`)
+### 1. Generative & Modular Pattern Fill Suite, Step Nudge & Per-Track Playheads (`v1.1.5`)
 
 - **11 Modular Fill Generators (`F4` Fill -> `Where?` modes `7..17`):** `Grids Ch1–3` (25 drum maps via optional `/System/grids_nodes.bin` with automatic multi-track channel rotation and accent-to-`From-To`), `Bernoulli` (mutually exclusive gate routing), `Turing` (16-bit circular shift register with probabilistic mutation), `Shift Reg` (multi-tap / cross-track delayed echoes), `Bounce` (gravity decay writing fractional `Micro-move` timing and decaying `Volume` into free FX slots), `Fibonacci`, `Prime`, `Automata` (8-cell Wolfram ring), and `Clk Div` (`Bin` / `Prime` / `Rot`).
 
 - **Pattern & Track Step Nudge (`Rec + Up / Down`):** Circularly rotates steps forward or backward across the active selection—or across the entire active track up to any `YEND` (`TrackJump 00`) boundary while keeping `YEND` anchored—with full Undo support.
 
 - **Per-Track Pattern Playheads:** Displays real-time playback cursors across all visible tracks simultaneously during playback.
+- **USB Mass Storage Re-Entry Recovery:** Automatically clears stalled bulk endpoints and resets Bulk-Only Transport state when re-entering USB Storage mode after an un-ejected exit.
 
 ### 2. Per-Track Polymetric & Multi-Rate Sequencer (`Y`, `W`, `K`)
 - **`Y` — Track Jump / Per-Track Last Step (`YEND`, `Y 1`–`Y128`):** Wrap any track back to step 1 (or selection start) early (`YEND`) for true polymeters, or jump to any 1-based step (`Y 1`–`Y128`), with queued per-track pattern commits on `YEND` / `Y 1` loop boundaries.
@@ -74,7 +75,7 @@ Most hardware sequencers can send basic MIDI notes and simple knob turns (MIDI C
 - **5 Internal Synth Engines (`S1–S3`):** `ACD`, `VAP`, `PERC`, `FAT`, and `WTFM`.
 - **Stereo Samples & Live Resampling:** Stereo WAV playback, slice/beat-slice modes, zero-crossing markers, live resampling from mix/track/Line In, and optional SD-card streaming (`Stream from card`).
 - **USB Storage Mode & Custom Themes:** Mount the SD card over USB (`Config > USB > USB Storage`) and load custom `/Themes`.
-- **Memory & Footprint (`v1.1.4`):** Uses fixed static and external SDRAM buffers with no additional dynamic heap allocation for TX rings, templates, presets, or polymeter state.
+- **Memory & Footprint (`v1.1.5`):** Uses fixed static and external SDRAM buffers with no additional dynamic heap allocation for TX rings, templates, presets, or polymeter state.
 
 ---
 
