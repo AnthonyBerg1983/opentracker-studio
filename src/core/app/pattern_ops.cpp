@@ -574,6 +574,7 @@ void generateShiftRegister(GenContext& ctx) {
 void generateBounce(GenContext& ctx) {
     const float decay = float(clampi(ctx.param, 10, 95)) * 0.01f;
     float pos = 0.0f;
+    float amp = 100.0f;
     float interval = ctx.rows > 4 ? (float(ctx.rows) / 4.0f) : 2.0f;
     if (interval < 2.0f) interval = 2.0f;
     int bounceIdx = 0, lastStep = -1;
@@ -585,7 +586,9 @@ void generateBounce(GenContext& ctx) {
         lastStep = step; ctx.hitMask[step] |= uint16_t(1u << (bounceIdx % ctx.numTracks));
         if (ctx.microMove)
             ctx.microMove[step] = uint8_t(clampi(int(std::lround(frac * 100.0f)), 0, 99));
-        pos += interval; interval *= decay; if (interval < 1.0f) interval = 1.0f; ++bounceIdx;
+        if (ctx.bounceVol && bounceIdx > 0)
+            ctx.bounceVol[step] = uint8_t(clampi(int(std::lround(amp)), 15, 99));
+        pos += interval; interval *= decay; amp *= decay; if (interval < 1.0f) interval = 1.0f; ++bounceIdx;
     }
 }
 void generateFibPrime(GenContext& ctx) {
@@ -677,8 +680,9 @@ void fill(Pattern& p, const SelRect& r, int col, const FillParams& f, uint8_t ro
     const bool generated = desc && desc->fn;   // stock modes 0..6 have no generator
     uint16_t hitMask[kStepCount] = {}, accentMask[kStepCount] = {};
     uint8_t microMove[kStepCount] = {};
+    uint8_t bounceVol[kStepCount] = {};
     if (generated) {
-        GenContext ctx{p, r, col, L, numTracks, f.where, param, rootNote, curInstr, rnd, rndCtx, storage, hitMask, accentMask, microMove};
+        GenContext ctx{p, r, col, L, numTracks, f.where, param, rootNote, curInstr, rnd, rndCtx, storage, hitMask, accentMask, microMove, bounceVol};
         desc->fn(ctx);
     }
     for (int t = r.t0; t <= r.t1; ++t) {
@@ -716,15 +720,18 @@ void fill(Pattern& p, const SelRect& r, int col, const FillParams& f, uint8_t ro
                 if (f.type == 2) for (int tries = 0; tries < 100 && !isInScale(n, rootNote, uint8_t(f.scaleOrFx)); ++tries) n = rand(f.from < f.to ? f.from : f.to, f.from < f.to ? f.to : f.from);
                 if (st.note < 0) st.instrument = mapInstrument(t, curInstr);
                 st.note = int8_t(clampi(n, 0, 127));
-                // [I] Bounce stores fractional note timing in the first free FX slot.
-                if (microMove[row] > 0) {
+                // [I] Bounce prioritizes timing, then volume, in free FX slots.
+                auto addFx = [&](FxId type, uint8_t value) {
+                    if (!value) return;
                     for (int slot = 0; slot < kFxPerStep; ++slot) {
                         if (!st.fx[slot].used()) {
-                            st.fx[slot] = StepFx{uint8_t(FxId::MicroMove), microMove[row]};
+                            st.fx[slot] = StepFx{uint8_t(type), value};
                             break;
                         }
                     }
-                }
+                };
+                addFx(FxId::MicroMove, microMove[row]);
+                addFx(FxId::Volume, bounceVol[row]);
             } else if (col == 1) {
                 const uint8_t ins = mapInstrument(t, clampi(v, 0, kInstrumentCount - 1));
                 if (st.note < 0 && isSampleInstrument(ins)) st.note = 60; st.instrument = ins;

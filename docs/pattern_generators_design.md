@@ -49,10 +49,12 @@ If `/System/grids_nodes.bin` is missing, < 2,400 bytes, or unreadable, `Grids Ch
 | **Automata** | `Rule` | 0..255 | 30 | 1D Wolfram ring evolution (minimum 8-cell width; e.g. Rules 30, 90, 110, 150). |
 | **Clk Div** | `Mode` | Bin/Prime/Rot | Bin | Divider stack: `Bin` (/2..256), `Prime` (/2..19), or `Rot` (rotates Bin lanes every 4 steps). |
 
-For Note fills, Bounce writes fractional step delays as Micro-move (`m`) into
-the first free FX slot. Existing FX are preserved; if both slots are occupied,
-the note is written without a new delay. Playback is quantized to sequencer
-microsteps. Instrument and FX fills do not add Micro-move.
+For Note fills, Bounce writes fractional step delays as Micro-move (`m`) and
+decaying Volume (`V`) values into free FX slots, prioritizing Micro-move.
+Volume starts at the instrument default, then follows the decay percentage
+down to a minimum of 15. Existing FX are preserved; if slots are unavailable,
+the corresponding generated effects are omitted. Playback timing is quantized
+to sequencer microsteps. Instrument and FX fills add neither effect.
 
 
 ## 4. Adding New Generators (`FillGenDesc`)

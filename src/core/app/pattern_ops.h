@@ -88,6 +88,7 @@ struct GenContext {
     uint16_t* hitMask;
     uint16_t* accentMask;
     uint8_t* microMove = nullptr;
+    uint8_t* bounceVol = nullptr;
 };
 
 using GenFn = void (*)(GenContext& ctx);
