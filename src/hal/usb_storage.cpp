@@ -138,6 +138,9 @@ bool UsbStoragePort::begin() {
     gData = sdhc::hostBuffer(&gDataBytes);
     {
         UsbLock l;
+        if (usb_msc_stalled(1)) usb_msc_clear_halt(1);
+        if (usb_msc_stalled(0)) usb_msc_clear_halt(0);
+        gBot.onReset();
         gBot.setDataBuffer(gData, gDataBytes);   // medium still absent: no command uses it yet
         if (haveLayout) gBot.setReadRegions(fi.fatStart, fi.fatStart + fi.fatSectors, fi.dataStart);
         else gBot.setReadRegions(0, 0, 0);
@@ -153,6 +156,7 @@ bool UsbStoragePort::begin() {
         st.mount();
         return false;
     }
+    usb_msc_kick();
     active_ = true;
     t0_ = millis();
     cardSeenMs_ = t0_;
