@@ -1,27 +1,67 @@
-# Generative & Modular Pattern Fill Suite
+# Generative & Modular Pattern Fill Suite & Step Nudge (`v1.1.3` / `OTS113`)
 
-The pattern Fill popup has 11 deterministic generators (modes 7..17): Grids
-Ch1-3, Bernoulli, Turing, Shift Register, Bounce, Fibonacci, Prime, Automata,
-and Clock Divider. Generator parameter metadata is shared by the pattern
-operations and UI through the `FillGenDesc` registry.
 
-## Grids node data
+## 1. Required SD-Card Files & Directory Layout
 
-The 25 Grids nodes are stored as 2,400 bytes at
-`/System/grids_nodes.bin` on the SD card: 25 consecutive nodes, each with
-three 32-byte channels. The Grids fill reads only the selected 96-byte node.
-If the file is absent, too short, cannot be sought, or cannot be read fully,
-the fill uses the built-in first node so the operation remains usable.
+Place these files on your microSD card:
 
-Generate simulator and SD-card asset copies with:
+- `/Firmware/PolyendTrackerOTS113.ptf` — Firmware image (exact 24-character filename).
 
-```sh
-python3 tools/gen_grids_bin.py
-```
+- `/System/grids_nodes.bin` — Optional 2,400-byte 25-node Grids drum pattern table.
 
-The script writes `build/sim-sd/System/grids_nodes.bin` and
-`build/sd-assets/System/grids_nodes.bin`. Copy the latter to the SD card's
-`System/grids_nodes.bin` to enable all 25 nodes on hardware.
+- `/Patches/MIDI/` — Shipped `.ccmap` synth templates & `INIT` `.ccpre` presets.
 
-The host tests cover descriptor bounds, deterministic generator behavior,
-UI routing and undo, and missing/corrupt/unreadable Grids data fallback.
+
+Generate `grids_nodes.bin` with `make grids-bin` (or `python3 tools/gen_grids_bin.py`):
+
+- `build/sd-assets/System/grids_nodes.bin` -> copy to `/System/grids_nodes.bin` on your hardware SD card.
+
+- `build/sim-sd/System/grids_nodes.bin` -> automatically built for `make sim`.
+
+
+If `/System/grids_nodes.bin` is missing, < 2,400 bytes, or unreadable, `Grids Ch1–3` falls back to a built-in 96 B Node 1 pattern in Flash. All other generators and stock Fill modes run 100% from internal Flash.
+
+
+## 2. Pattern & Track Step Nudge (`Rec + Up / Down`)
+
+1. In the Pattern editor (with popups closed), hold `Rec` and press `Down` (+1 step) or `Up` (-1 step).
+
+2. **Whole-Track Nudge (Single-Row Cursor):** Rotates steps from step 1 up to the track end—or up to the first `YEND` (`TrackJump 00`) step—while keeping `YEND` anchored on its terminal step.
+
+3. **Selection Nudge (`Shift + Arrow` Range):** Rotates only the highlighted steps across selected tracks.
+
+4. Press `Undo` (`Shift + Undo`) to revert.
+
+
+## 3. Modular Fill Generators (`F4` Fill -> `F1` Where?)
+
+| Mode (`Where?`) | `F2` Param | Range | Default | Behavior |
+
+| :--- | :--- | :---: | :---: | :--- |
+
+| **Grids Ch1** | `Map` | 1..25 | 1 | 32-step Grids drum map starting on Ch 1 (Kick); rotates Ch1->Ch2->Ch3 across tracks; accented hits (w >= 192) map to `To` in `From-To` mode. |
+
+| **Grids Ch2** | `Map` | 1..25 | 1 | Same 25-node 32-step engine starting on Ch 2 (Snare). |
+
+| **Grids Ch3** | `Map` | 1..25 | 1 | Same 25-node 32-step engine starting on Ch 3 (Hi-Hat). |
+
+| **Bernoulli** | `Prob` | 1..99 % | 70 % | Mutually exclusive coin-toss routing across selected tracks (from Track 1 triggers or an even 8th-note pulse grid). |
+
+| **Turing** | `Mutate` | 0..100 % | 15 % | 16-bit circular shift register per track; 0% locks a 16-step phrase, >0% flips feedback bits probabilistically. |
+
+| **Shift Reg** | `Offset` | 1..8 | 1 | Analog shift register echoing Track 1 triggers (or quarter-note grid) at +Offset & +2*Offset on 1 track, or cascading across tracks. |
+
+| **Bounce** | `Decay` | 10..95 % | 70 % | FPU gravity interval decay (L/4 initial spacing, 1-step floor) rotating across selected tracks. |
+
+| **Fibonacci** | `Offset` | 0..15 | 0 | 1-based Fibonacci positions (1, 2, 3, 5, 8, 13, 21, 34...) shifted by Offset + trackIndex. |
+
+| **Prime** | `Offset` | 0..15 | 0 | 1-based Prime positions (2, 3, 5, 7, 11, 13, 17, 19, 23...) shifted by Offset + trackIndex. |
+
+| **Automata** | `Rule` | 0..255 | 30 | 1D Wolfram ring evolution (minimum 8-cell width; e.g. Rules 30, 90, 110, 150). |
+
+| **Clk Div** | `Mode` | Bin/Prime/Rot | Bin | Divider stack: `Bin` (/2..256), `Prime` (/2..19), or `Rot` (rotates Bin lanes every 4 steps). |
+
+
+## 4. Adding New Generators (`FillGenDesc`)
+
+Write one pure function `void generateMyMode(GenContext& ctx)` in `src/core/app/pattern_ops.cpp`, add one `FillGenDesc` entry to `kAllFillModes`, and increment `kFillWhereCount` in `src/core/app/pattern_ops.h`.

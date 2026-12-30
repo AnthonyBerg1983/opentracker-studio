@@ -2,6 +2,22 @@
 
 All notable changes to **OpenTracker Studio** are documented in this file.
 
+## - 2026-12-29 (`v1.1.3` / `PolyendTrackerOTS113.ptf`)
+
+
+### Generative & Modular Pattern Fill Suite, Step Nudge & SD Grids Offload
+
+
+### Added
+
+- **Pattern & Track Step Nudge (`Rec + Up / Down`):** Circularly rotates steps forward (`Rec + Down`) or backward (`Rec + Up`) across the active selection—or across the whole active track up to any `YEND` (`TrackJump 00`) boundary while keeping `YEND` anchored—with full Undo support.
+
+- **11 Modular & Algorithmic Fill Generators (`F4` Fill -> `Where?` modes `7..17`):** `Grids Ch1–3` (25 maps, accent-to-`From-To`), `Bernoulli` (mutually exclusive gate routing), `Turing` (16-bit circular shift register with mutation), `Shift Reg` (analog multi-tap / cross-track cascade), `Bounce` (FPU gravity decay), `Fibonacci`, `Prime`, `Automata` (8-cell Wolfram ring), and `Clk Div` (`Bin` / `Prime` / `Rot`).
+
+- **Zero-Heap `FillGenDesc` Registry & Optional SD Grids Offload (`/System/grids_nodes.bin`):** Unified `constexpr` descriptor table driving DSP dispatch and Fill UI metadata, plus 4-stage `IStorage::Handle` loading of the 2,400 B Grids asset (`make grids-bin`) with built-in 96 B Node 1 Flash fallback.
+
+---
+
 ## - 2026-12-29
 
 ### MIDI TX Priority Hardening, Atomic Transactions & EEPROM `v6` Persistence Fix
