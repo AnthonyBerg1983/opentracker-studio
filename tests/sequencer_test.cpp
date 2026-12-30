@@ -3006,6 +3006,74 @@ TEST(track_stop_and_skip_step) {
     }
 }
 
+TEST(skip_step_does_not_skip_track_jump) {
+    for (int skips : {1, 2}) {
+        for (bool jumpInFxA : {false, true}) {
+            Rig r(60.0f);
+            r.seq.currentPattern()->tracks[0].lastStep = 7;
+            if (jumpInFxA) {
+                r.fxA(0, 0, uint8_t(FxId::TrackJump), 5);
+                r.fxB(0, 0, uint8_t(FxId::SkipStep), skips);
+            } else {
+                r.fxB(0, 0, uint8_t(FxId::TrackJump), 5);
+                r.fxA(0, 0, uint8_t(FxId::SkipStep), skips);
+            }
+            r.seq.play(0);
+            const auto steps = recordTrackSteps(r, 0, 3);
+            CHECK_EQ(steps.size(), 3u);
+            if (steps.size() == 3) {
+                CHECK_EQ(steps[0], 0);
+                CHECK_EQ(steps[1], 4);
+                CHECK_EQ(steps[2], 5);
+            }
+        }
+    }
+}
+
+TEST(track_stop_takes_precedence_over_skip_step) {
+    Rig r(60.0f);
+    r.seq.currentPattern()->tracks[0].lastStep = 7;
+    r.setNote(0, 0, 60);
+    r.fxA(0, 0, uint8_t(FxId::TrackStop), 1);
+    r.fxB(0, 0, uint8_t(FxId::SkipStep), 2);
+    r.seq.play(0);
+    runTrackAdvances(r, 0, 2);
+    CHECK_EQ(r.seq.step(0), 0);
+    CHECK_EQ(r.sink.of(Ev::NoteOn, 0).size(), 1u);
+    CHECK(r.sink.of(Ev::NoteOff, 0).empty());
+}
+
+TEST(track_stop_cancels_pending_note_and_retriggers) {
+    {
+        Rig r(60.0f);
+        r.seq.currentPattern()->tracks[0].lastStep = 7;
+        r.setNote(0, 0, 60);
+        r.fxA(0, 0, uint8_t(FxId::TrackStop), 1);
+        r.fxB(0, 0, 2, 100);  // micro-move reaches the next step
+        r.seq.play(0);
+        runTrackAdvances(r, 0, 2);
+        CHECK(r.sink.of(Ev::NoteOn, 0).empty());
+    }
+    for (bool arp : {false, true}) {
+        Rig r(60.0f);
+        r.seq.currentPattern()->tracks[0].lastStep = 7;
+        r.setNote(0, 0, 60);
+        if (arp) {
+            r.fxA(0, 0, 21, 9);
+            r.fxB(0, 0, 14, 5);
+        } else {
+            r.fxA(0, 0, 3, 4);
+        }
+        r.fxA(0, 1, uint8_t(FxId::TrackStop), 1);
+        r.seq.play(0);
+        runTrackAdvances(r, 0, 2);
+        const auto count = r.sink.of(Ev::NoteOn, 0).size();
+        CHECK(count > 1u);
+        runTrackAdvances(r, 0, 2);
+        CHECK_EQ(r.sink.of(Ev::NoteOn, 0).size(), count);
+    }
+}
+
 TEST(polymeter_track0_clock_rates_preserve_song_preload) {
     for (uint8_t rate = 0; rate < 9; ++rate) {
         Rig r(120.0f);

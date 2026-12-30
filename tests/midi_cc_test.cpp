@@ -1652,14 +1652,14 @@ TEST(cc_template_msg_tokens_stay_byte_aligned) {
     // transmitted bytes (Roland over the F0-less bytes 43 vv).
     const char* ini =
         "[slot.0]\nlabel=S\nmode=sysex\nmsg=F0 43 vv cs F7\n"
-        "checksum=roland\nmax=255\n";
+        "checksum=roland\nmax=127\n";
     CcTemplate t;
     CHECK(parseCcTemplate(ini, std::strlen(ini), t));
     CHECK_EQ(t.slots[0].msgLen, 5);
     CHECK_EQ(t.slots[0].vvIndex, 2);
     CHECK_EQ(t.slots[0].csIndex, 3);
     uint8_t buf[32] = {};
-    CHECK_EQ(buildCcMessage(t, 0, 0, 127, buf, sizeof(buf)), 5);   // 127 -> scaled 255 -> 255 & 0x7F
+    CHECK_EQ(buildCcMessage(t, 0, 0, 127, buf, sizeof(buf)), 5);
     CHECK_EQ(buf[2], 127);
     CHECK_EQ(buf[3], uint8_t((128 - ((0x43 + 127) & 0x7F)) & 0x7F));
     CHECK_EQ(buf[4], 0xF7);
@@ -1693,8 +1693,30 @@ TEST(cc_template_values_are_clamped_not_wrapped) {
     CHECK_EQ(t.deviceId, 127);
     CHECK_EQ(t.slots[0].cc, 127);
     CHECK_EQ(t.slots[0].min, 0);
-    CHECK_EQ(t.slots[0].max, 255);
+    CHECK_EQ(t.slots[0].max, 127);
     CHECK_EQ(t.slots[0].defaultVal, 127);
+}
+
+TEST(cc_template_ranges_follow_wire_encoding) {
+    struct Case { const char* config; int max; };
+    const Case cases[] = {
+        {"mode=cc\n", 127},
+        {"mode=nrpn\nnrpn_14bit=0\n", 127},
+        {"mode=rpn\nnrpn_14bit=0\n", 127},
+        {"mode=nrpn\nnrpn_14bit=1\n", 16383},
+        {"mode=rpn\nnrpn_14bit=1\n", 16383},
+        {"mode=sysex\nencoding=7bit\n", 127},
+        {"mode=sysex\nencoding=14bit\n", 16383},
+        {"mode=sysex\nencoding=nib_lo_hi\n", 255},
+        {"mode=sysex\nencoding=nib_hi_lo\n", 255},
+    };
+    for (const auto& c : cases) {
+        const std::string ini = std::string("[slot.0]\n") + c.config + "min=20000\nmax=20000\n";
+        CcTemplate t;
+        CHECK(parseCcTemplate(ini.c_str(), ini.size(), t));
+        CHECK_EQ(t.slots[0].min, c.max);
+        CHECK_EQ(t.slots[0].max, c.max);
+    }
 }
 
 TEST(cc_preset_parse_ignores_foreign_keys) {
@@ -1864,6 +1886,14 @@ TEST(cc_template_send_needs_the_owning_channel) {
     gCcTemplate.ownerChannel = 1;
     CHECK(!a.sendCcSlot(0, 64));    // owned by another channel
     gCcTemplate.ownerChannel = 2;
+    CHECK(!a.sendCcSlot(gCcTemplate.slotCount, 64));
+    CHECK(!a.sendCcSlot(kCcTemplateMaxSlots, 64));
+    IMidiPort* midi = a.hal().midi;
+    const_cast<HalRefs&>(a.hal()).midi = nullptr;
+    CHECK(!a.sendCcSlot(0, 64));
+    CHECK(!a.stepProgram(1));
+    const_cast<HalRefs&>(a.hal()).midi = midi;
+    CHECK(h.midi.sent.empty());
     CHECK(a.sendCcSlot(0, 64));
     CHECK_EQ(h.midi.sent.size(), 3u);
     if (h.midi.sent.size() == 3u) {
@@ -2161,6 +2191,10 @@ namespace {
 struct StrictRenameStorage : IStorage {
     explicit StrictRenameStorage(IStorage& s) : inner(s) {}
     IStorage& inner;
+    std::string failRenameFrom;
+    std::string failRenameTo;
+    std::string failRestoreFrom;
+    std::string failRemove;
     Handle open(const char* p, OpenMode m) override { return inner.open(p, m); }
     int32_t read(Handle h, void* d, uint32_t n) override { return inner.read(h, d, n); }
     int32_t write(Handle h, const void* s, uint32_t n) override { return inner.write(h, s, n); }
@@ -2169,9 +2203,11 @@ struct StrictRenameStorage : IStorage {
     void close(Handle h) override { inner.close(h); }
     bool exists(const char* p) override { return inner.exists(p); }
     bool mkdir(const char* p) override { return inner.mkdir(p); }
-    bool remove(const char* p) override { return inner.remove(p); }
+    bool remove(const char* p) override { return failRemove != p && inner.remove(p); }
     bool rename(const char* from, const char* to) override {
-        return !inner.exists(to) && inner.rename(from, to);
+        return failRestoreFrom != from &&
+               !(failRenameFrom == from && (failRenameTo.empty() || failRenameTo == to)) &&
+               !inner.exists(to) && inner.rename(from, to);
     }
     int32_t listDir(const char* p, DirFn fn, void* c) override { return inner.listDir(p, fn, c); }
 };
@@ -2204,10 +2240,64 @@ TEST(cc_preset_overwrite_survives_strict_rename_and_leaves_no_tmp) {
                  [](const IStorage::DirEntry& e, void* c) {
                      ++*static_cast<int*>(c);
                      CHECK(std::strstr(e.name, ".tmp") == nullptr);
+                     CHECK(std::strstr(e.name, ".bak") == nullptr);
                      return true;
                  },
                  &entries);
     CHECK_EQ(entries, 1);
+}
+
+TEST(cc_preset_backup_failure_and_recovery) {
+    Harness h;
+    App& a = *h.app;
+    seedTestCcTemplates(*a.hal().storage);
+    StrictRenameStorage strict(h.fs);
+    const_cast<HalRefs&>(a.hal()).storage = &strict;
+    a.setCurrentInstrument(kFirstMidiInstrument);
+    CHECK(a.loadCcTemplateForInstrument("alpha_juno"));
+    const std::string path = "Patches/MIDI/alpha_juno/preset_01.ccpre";
+    const std::string tmp = path + ".tmp";
+    const std::string bak = path + ".bak";
+    gCcTemplate.values[0] = 11;
+    CHECK(a.saveCcPreset("preset_01"));
+    const auto old = h.fs.files[path];
+
+    gCcTemplate.values[0] = 99;
+    strict.failRenameFrom = path;
+    CHECK(!a.saveCcPreset("preset_01"));
+    CHECK(h.fs.files[path] == old);
+    CHECK(!h.fs.exists(tmp.c_str()));
+
+    strict.failRenameFrom = tmp;
+    CHECK(!a.saveCcPreset("preset_01"));
+    CHECK(h.fs.files[path] == old);
+    CHECK(!h.fs.exists(bak.c_str()));
+    CHECK(!h.fs.exists(tmp.c_str()));
+
+    strict.failRestoreFrom = bak;
+    CHECK(!a.saveCcPreset("preset_01"));
+    CHECK(!h.fs.exists(path.c_str()));
+    CHECK(h.fs.files[bak] == old);
+    CHECK(!h.fs.exists(tmp.c_str()));
+    strict.failRestoreFrom.clear();
+    CHECK(!a.saveCcPreset("preset_01"));
+    CHECK(h.fs.files[path] == old);
+
+    CHECK(h.fs.rename(path.c_str(), bak.c_str()));
+    CHECK(!a.saveCcPreset("preset_01"));
+    CHECK(h.fs.files[path] == old);
+    CHECK(!h.fs.exists(bak.c_str()));
+
+    strict.failRenameFrom.clear();
+    strict.failRemove = bak;
+    CHECK(a.saveCcPreset("preset_01"));
+    CHECK(h.fs.files[bak] == old);
+    gCcTemplate.values[0] = 0;
+    CHECK(a.loadCcPreset("preset_01"));
+    CHECK_EQ(gCcTemplate.values[0], 99);
+    strict.failRemove.clear();
+    CHECK(a.saveCcPreset("preset_01"));
+    CHECK(!h.fs.exists(bak.c_str()));
 }
 
 TEST(cc_page2_soft_keys_and_dynamic_presets) {
@@ -2694,6 +2784,47 @@ TEST(cc_nrpn_sequencer_fx_emits_identical_packets) {
     CHECK(other == wantOther);
     for (uint8_t b : other) CHECK(b != 0xF0 && b != 0xF7);
 
+    resetCcTemplate(gCcTemplate);
+}
+
+TEST(cc_sequencer_fx_submits_complete_transactions_per_track) {
+    struct RecordingMidi : FakeMidi {
+        std::vector<std::vector<uint8_t>> calls;
+        bool send(MidiPortId p, const uint8_t* data, uint32_t len) override {
+            if (len && data[0] == 0xB0) calls.emplace_back(data, data + len);
+            return FakeMidi::send(p, data, len);
+        }
+    } midi;
+    Harness h;
+    App& a = *h.app;
+    a.engine.setMidiOut(&midi);
+    a.cfg.midiOut = 1;
+    a.applySequencerSettings();
+    const char* ini =
+        "[slot.0]\nlabel=NRPN\nmode=nrpn\nnrpn_msb=1\nnrpn_lsb=2\nnrpn_14bit=1\nmax=16383\n"
+        "[slot.1]\nlabel=RPN\nmode=rpn\nnrpn_msb=3\nnrpn_lsb=4\nnrpn_14bit=0\n";
+    CHECK(parseCcTemplate(ini, std::strlen(ini), gCcTemplate));
+    gCcTemplate.ownerChannel = 0;
+    MidiInstrument mi = a.project.midiInstrument(0);
+    mi.cc[0] = 0;
+    mi.cc[1] = 1;
+    a.project.setMidiInstrument(0, mi);
+    for (int track = 8; track <= 9; ++track) {
+        Step& st = a.pattern().tracks[track].steps[0];
+        st.note = kNoteEmpty;
+        st.instrument = kFirstMidiInstrument;
+        st.fx[1] = StepFx{uint8_t(track == 8 ? 8 : 9), 127};
+    }
+    a.togglePlay(false);
+    for (int i = 0; i < 50 && midi.calls.size() < 2; ++i) h.audio.pump(10);
+    CHECK_EQ(midi.calls.size(), 2u);
+    if (midi.calls.size() == 2) {
+        CHECK((midi.calls[0] == std::vector<uint8_t>{0xB0, 99, 1, 0xB0, 98, 2,
+                                                     0xB0, 6, 127, 0xB0, 38, 127}));
+        CHECK((midi.calls[1] == std::vector<uint8_t>{0xB0, 101, 3, 0xB0, 100, 4,
+                                                     0xB0, 6, 127}));
+    }
+    a.togglePlay(false);
     resetCcTemplate(gCcTemplate);
 }
 

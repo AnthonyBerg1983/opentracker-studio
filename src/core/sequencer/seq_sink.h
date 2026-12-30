@@ -72,7 +72,7 @@ public:
     virtual void engineBlockUpdate(float smoothedTempoBpm) = 0;
     // Built-in click; accent velocity 100, normal 45 (spec 03 §2.5).
     virtual void metronomeClick(bool accent, uint8_t velocity) = 0;
-    // Complete MIDI message (1..3 bytes) for the ports in portMask.
+    // Complete MIDI message or atomic transaction for the ports in portMask.
     virtual void midiSend(uint8_t portMask, const uint8_t* bytes, uint8_t len) = 0;
 
     // 2.x synth slots (docs/MINI_PLAN.md §3; audio/synth_bank.h). Track 0..15.

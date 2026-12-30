@@ -92,6 +92,7 @@ bool App::init(const HalRefs& hal, const AppMemory& mem) {
     undo.attach(mem_.undo, mem_.undoNums, mem_.undoSlots);
     fileUndo.attach(mem_.fileUndo, mem_.fileUndoNums, mem_.fileUndoSlots);
     for (auto& in : instruments) in.setDefault();
+    constructCcTemplateStorage();
     resetCcTemplate(gCcTemplate);   // .sdram_bss starts zeroed: give the template its empty state
     loadedTemplateCh_ = 0xFF;
     project.setDefault();

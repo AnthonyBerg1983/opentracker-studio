@@ -2,17 +2,18 @@
 
 All notable changes to **OpenTracker Studio** are documented in this file.
 
-## - 2026-12-30 (`v1.1.6` / `PolyendTrackerOTS116.ptf`)
+## - 2026-12-30 (`v1.1.7` / `PolyendTrackerOTS117.ptf`)
 
-
-### Per-Track Stop (`Q`) & Skip Step (`N`) Sequencer FX Commands
-
+### Per-Track Stop (`Q`), Skip Step (`N`) & MIDI / Preset Hardening
 
 ### Added
+- **`Q` — Track Stop (`FxId::TrackStop = 46`, `QOFF` / `QHLD`):** Halts an individual track's playhead at the end of the step while other tracks keep playing (`QOFF` cuts active voices/MIDI notes; `QHLD` lets notes sustain), cancels pending delayed notes/arpeggios/rolls, and resumes automatically on pattern restart or Song advance.
+- **`N` — Skip Step (`FxId::SkipStep = 47`, `NRND` / `N  1`–`N 16`):** Advances the track's playhead over the next `1..16` rows (or a 50% probabilistic skip on `NRND`) within active per-track loop bounds without skipping past a `Y` (`TrackJump`) target.
 
-- **`Q` — Track Stop (`FxId::TrackStop = 46`, `QOFF` / `QHLD`):** Halts an individual track's playhead at the end of the step while other tracks keep playing (`QOFF` cuts active voices/MIDI notes; `QHLD` lets notes sustain), resuming automatically on pattern restart or Song advance.
-
-- **`N` — Skip Step (`FxId::SkipStep = 47`, `NRND` / `N  1`–`N 16`):** Advances the track's playhead over the next `1..16` rows (or a 50% probabilistic skip on `NRND`) within active per-track loop bounds.
+### Fixed & Hardened
+- **Atomic Sequencer CC FX & Bounds Guards:** Bundles multi-packet NRPN/RPN sequencer FX emissions into single atomic transactions with overflow protection, and validates slot bounds and `hal_.midi` before access in `App::sendCcSlot()` and `App::stepProgram()`.
+- **C++17 SDRAM Object Lifetime & 7-Bit Range Clamping:** Explicitly constructs `gCcTemplateStorage` via placement-new in `App::init()` after SDRAM setup, and clamps 7-bit CC, 7-bit NRPN/RPN, and 7-bit SysEx ranges to `0..127`.
+- **Crash-Safe Preset Backup & Recovery (`App::saveCcPreset`):** Preserves existing `.ccpre` files via `.bak` backup and rollback on rename failure, and recovers interrupted saves automatically.
 
 ---
 

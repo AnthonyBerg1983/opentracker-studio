@@ -314,7 +314,7 @@ private:
     void stepStart(int t);
     void handleNote(int t, Pending& p);
     void advanceStep(int t);
-    void advanceStepOnce(int t);
+    bool advanceStepOnce(int t);
     void patternEnd();
     void swapBuffers();
     void afterSwap();

@@ -82,8 +82,10 @@ Scales **when** a track advances relative to the project tempo (`1X` = 1 step pe
 
 ---
 
-## 4. Per-Track Stop (`Q`) & Skip Step (`N`) (`v1.1.6`+)
+## 4. Per-Track Stop (`Q`) & Skip Step (`N`) (`v1.1.7`+)
 
-- **`Q` — Track Stop (`QOFF` / `QHLD`):** Halts an individual track's playhead at the end of the step while all other tracks continue playing. `QOFF` (`0`) cuts the active voice or MIDI note; `QHLD` (`1`) lets it sustain or decay naturally. Automatically resumes when the pattern loops or changes in Song mode.
+- **`Q` — Track Stop (`QOFF` / `QHLD`):** Halts an individual track's playhead at the end of the step while all other tracks continue playing. `QOFF` (`0`) cuts the active voice or MIDI note; `QHLD` (`1`) lets it sustain or decay naturally. Pending delayed notes, arpeggios, and rolls do not retrigger after the stop. Automatically resumes when the pattern loops or changes in Song mode.
 
 - **`N` — Skip Step (`NRND`, `N  1`–`N 16`):** Skips forward `1..16` steps immediately at the end of the current step (wrapping cleanly within the track's active loop bounds), or chooses a 50% probabilistic skip when set to `NRND` (`0`).
+
+  On a row with `Y`, the jump destination takes precedence over `N`. On a row with `Q`, the track stops on that row instead of applying the skip.

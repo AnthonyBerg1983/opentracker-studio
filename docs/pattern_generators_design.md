@@ -1,11 +1,11 @@
-# Generative & Modular Pattern Fill Suite & Step Nudge (`v1.1.4` / `OTS114`)
+# Generative & Modular Pattern Fill Suite & Step Nudge (`v1.1.7` / `OTS117`)
 
 
 ## 1. Required SD-Card Files & Directory Layout
 
 Place these files on your microSD card:
 
-- `/Firmware/PolyendTrackerOTS114.ptf` — Firmware image (exact 24-character filename).
+- `/Firmware/PolyendTrackerOTS117.ptf` — Firmware image (exact 24-character filename).
 
 - `/System/grids_nodes.bin` — Optional 2,400-byte 25-node Grids drum pattern table.
 

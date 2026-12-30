@@ -260,5 +260,6 @@ bool emitCcSlot(const CcTemplate& t, uint8_t slot, uint8_t channel, uint8_t valu
 // The one template held in RAM for the currently edited MIDI instrument.
 // Defined in midi_cc_template.cpp; accessed by App and the UI.
 extern CcTemplate& gCcTemplate;
+void constructCcTemplateStorage();
 
 }  // namespace ot

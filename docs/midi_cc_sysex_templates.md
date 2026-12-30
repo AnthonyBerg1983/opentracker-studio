@@ -281,7 +281,7 @@ v2=127
 
 Loading (`App::loadCcPreset`) requires the file to hold a `[preset]` section whose `template=` equals the active channel's stem, then applies `vN` only for slots present in the file *and* valid in the template, marks the project dirty and starts the paced recall (§4.3). `program` / `bank_msb` / `bank_lsb` lines of older presets and any other foreign key are ignored; a recall sends **no** Program Change. Page 2 uses the 16 names `preset_01`..`preset_16`; `formatCcPreset` writes `[preset]`, `template=` and one `vN=` line per defined slot (no program, no bank).
 
-**Save flow** (`App::saveCcPreset`): format into `mem_.scratch` → `mkdir` `Patches`, `Patches/MIDI`, `Patches/MIDI/<stem>` (single-level `mkdir`) → write `<name>.ccpre.tmp` → `rename` onto `<name>.ccpre`. FatFs `f_rename()` refuses an existing target, so on failure the code removes the old file (only if it exists) and renames again; any failure removes the `.tmp`. An overwrite therefore never leaves a `.tmp` behind (`cc_preset_overwrite_survives_strict_rename_and_leaves_no_tmp`).
+**Save flow** (`App::saveCcPreset`): write `<name>.ccpre.tmp` beside the target, rename any existing target to `.bak`, then install the temporary file. If installation fails, the save fails and restoration of the backup is attempted. If an interrupted save left only a `.bak`, the next save first restores it. Backup deletion after a successful install is best-effort: the installed target is authoritative, and a later save removes any leftover backup before replacement.
 
 ### 3.7 Removed options
 

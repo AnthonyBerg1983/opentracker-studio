@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 
 #include "formats/bytes.h"
 #include "sdram_bss.h"
@@ -466,7 +467,8 @@ bool parseCcTemplate(const char* text, size_t len, CcTemplate& out) {
         CcSlot& s = out.slots[i];
         if (!s.valid) continue;
         // Determine the valid range based on mode and encoding.
-        bool is14Bit = (s.mode == CcSlotMode::Nrpn && s.nrpn14Bit) || s.mode == CcSlotMode::Rpn;
+        const bool is14Bit =
+            ((s.mode == CcSlotMode::Nrpn || s.mode == CcSlotMode::Rpn) && s.nrpn14Bit);
         bool isSysex = s.mode == CcSlotMode::SysEx;
         if (is14Bit) {
             // 14-bit parameter (NRPN/RPN with nrpn_14bit): two data bytes, range 0..16383.
@@ -485,9 +487,9 @@ bool parseCcTemplate(const char* text, size_t len, CcTemplate& out) {
             if (s.min < 0) s.min = 0; else if (s.min > 127) s.min = 127;
             if (s.max < 0) s.max = 0; else if (s.max > 127) s.max = 127;
         } else {
-            // Default: 7-bit CC or other single-byte parameter, range 0..255 (original behavior).
-            if (s.min < 0) s.min = 0; else if (s.min > 255) s.min = 255;
-            if (s.max < 0) s.max = 0; else if (s.max > 255) s.max = 255;
+            // Default: 7-bit CC, 7-bit SysEx, or any other single-data-byte mode.
+            if (s.min < 0) s.min = 0; else if (s.min > 127) s.min = 127;
+            if (s.max < 0) s.max = 0; else if (s.max > 127) s.max = 127;
         }
     }
 
@@ -797,5 +799,9 @@ size_t formatCcPreset(const CcTemplate& tmpl, const char* stem, const uint8_t* c
 }
 
 CcTemplate& gCcTemplate = *reinterpret_cast<CcTemplate*>(gCcTemplateStorage);
+
+void constructCcTemplateStorage() {
+    ::new (static_cast<void*>(gCcTemplateStorage)) CcTemplate{};
+}
 
 }  // namespace ot

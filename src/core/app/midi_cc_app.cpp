@@ -132,6 +132,10 @@ int App::activeMidiChannel() const {
 }
 
 bool App::sendCcSlot(uint8_t slot, uint8_t value) {
+    if (!hal_.midi ||
+        slot >= kCcTemplateMaxSlots ||
+        !gCcTemplate.valid ||
+        slot >= gCcTemplate.slotCount) return false;
     const int ch = activeMidiChannel();
     if (ch < 0 || gCcTemplate.ownerChannel != uint8_t(ch)) return false;
     const uint8_t mask = uint8_t(cfg.midiOut & 3);
@@ -140,16 +144,17 @@ bool App::sendCcSlot(uint8_t slot, uint8_t value) {
     const uint8_t txCh = (s.channel >= 1 && s.channel <= 16) ? uint8_t(s.channel - 1) : uint8_t(ch);
     uint8_t tx[48] = {};
     uint8_t txLen = 0;
+    bool overflow = false;
     const bool ok = emitCcSlot(gCcTemplate, slot, txCh, value, [&](const uint8_t* data, uint8_t len) {
-        if (txLen + len <= sizeof(tx)) {
-            for (uint8_t i = 0; i < len; ++i) tx[txLen++] = data[i];
-        }
+        if (len > sizeof(tx) - txLen) { overflow = true; return; }
+        for (uint8_t i = 0; i < len; ++i) tx[txLen++] = data[i];
     });
-    if (ok && txLen) routeMidiTransaction(*hal_.midi, mask, tx, txLen);
-    return ok;
+    if (ok && !overflow && txLen) routeMidiTransaction(*hal_.midi, mask, tx, txLen);
+    return ok && !overflow;
 }
 
 bool App::stepProgram(int dir) {
+    if (!hal_.midi) return false;
     const int ch = activeMidiChannel();
     if (ch < 0 || !gCcTemplate.valid || gCcTemplate.ownerChannel != uint8_t(ch)) return false;
     uint8_t p = midiChProgram_[ch];
@@ -197,17 +202,48 @@ bool App::saveCcPreset(const char* name) {
 
     // Write beside the target and rename, so a failed write keeps the old preset.
     char tmpPath[136];
-    std::snprintf(tmpPath, sizeof(tmpPath), "%s.tmp", path);
+    if (std::snprintf(tmpPath, sizeof(tmpPath), "%s.tmp", path) >= int(sizeof(tmpPath))) {
+        return false;
+    }
     if (writeWholeFile(f, tmpPath, reinterpret_cast<const uint8_t*>(buf), uint32_t(n)) != FmtStatus::Ok) {
         f.remove(tmpPath);
         return false;
     }
-    // FatFs f_rename() refuses an existing target: replace it and retry.
-    if (!f.rename(tmpPath, path)) {
-        if (!f.exists(path) || !f.remove(path) || !f.rename(tmpPath, path)) {
+    char bakPath[136];
+    if (std::snprintf(bakPath, sizeof(bakPath), "%s.bak", path) >= int(sizeof(bakPath))) {
+        f.remove(tmpPath);
+        return false;
+    }
+
+    if (f.exists(bakPath)) {
+        if (f.exists(path)) {
+            if (!f.remove(bakPath)) {
+                f.remove(tmpPath);
+                return false;
+            }
+        } else if (!f.rename(bakPath, path)) {
             f.remove(tmpPath);
             return false;
         }
+    }
+
+    if (!f.exists(path)) {
+        if (!f.rename(tmpPath, path)) {
+            f.remove(tmpPath);
+            return false;
+        }
+    } else {
+        if (!f.rename(path, bakPath)) {
+            f.remove(tmpPath);
+            return false;
+        }
+        if (!f.rename(tmpPath, path)) {
+            // A failed restore leaves the backup intact for the next save.
+            f.rename(bakPath, path);
+            f.remove(tmpPath);
+            return false;
+        }
+        f.remove(bakPath);  // best-effort: the installed target remains authoritative
     }
     markProjectDirty();
     return true;

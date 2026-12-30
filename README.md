@@ -6,7 +6,7 @@ The intended purpose of this project is to build a personal tool for interfacing
 
 It contains no Polyend code, fonts, icons, or graphics, and is not affiliated with or endorsed by Polyend.
 
-> **User Manual & Feature Guides:** See **[`docs/MANUAL.md`](docs/MANUAL.md)** for complete hardware guides covering [Generative Pattern Fill & Step Nudging (`v1.1.5`)](docs/pattern_generators_design.md), [Per-Track Polymetric Sequencing (`Y`, `W`, `K`, `Q`, `N`)](docs/polymeter_sequencer.md), [Low-Jitter MIDI TX Priority & `F7` Panic](docs/low_jitter_midi_tx.md), and [MIDI CC / NRPN / SysEx Templates & Presets](docs/midi_cc_sysex_templates.md).
+> **User Manual & Feature Guides:** See **[`docs/MANUAL.md`](docs/MANUAL.md)** for complete hardware guides covering [Generative Pattern Fill & Step Nudging (`v1.1.7`)](docs/pattern_generators_design.md), [Per-Track Polymetric Sequencing (`Y`, `W`, `K`, `Q`, `N`)](docs/polymeter_sequencer.md), [Low-Jitter MIDI TX Priority & `F7` Panic](docs/low_jitter_midi_tx.md), and [MIDI CC / NRPN / SysEx Templates & Presets](docs/midi_cc_sysex_templates.md).
 
 ---
 
@@ -22,7 +22,7 @@ Most hardware sequencers can send basic MIDI notes and simple knob turns (MIDI C
 
 **OpenTracker Studio turns your Polyend Tracker into a dedicated brain and knob-box for your entire hardware studio:**
 
-- **Generative & Modular Pattern Fill Suite & Step Nudge (`v1.1.5`):**
+- **Generative & Modular Pattern Fill Suite & Step Nudge (`v1.1.7`):**
   Break writer's block with 11 algorithmic Fill generators (Mutable Grids drum maps, Bernoulli gates, Turing Machine shift registers, Analog Shift Register echoes, gravity Bouncing Ball with sub-step `Micro-move` & `Volume` decay, Fibonacci, Prime, Wolfram Cellular Automata, and Clock Dividers) plus instant `Rec + Up / Down` step nudging with automatic `YEND` loop-boundary protection.
 - **Polymetric & Multi-Rate Sequencing Per Track (`Y`, `W`, `K`, `Q`, `N`):**
   Break out of rigid, lock-step patterns. Set independent track lengths (`Y`), run individual tracks backward, in pendulum loops, or through 20 non-linear step patterns (`W`), and divide or multiply each track's clock speed (`K`)—all while keeping your master project tempo and outgoing MIDI clock rock-solid.
@@ -37,9 +37,9 @@ Most hardware sequencers can send basic MIDI notes and simple knob turns (MIDI C
 
 ---
 
-## Key Features in OpenTracker Studio (`v1.1.5`)
+## Key Features in OpenTracker Studio (`v1.1.7`)
 
-### 1. Generative & Modular Pattern Fill Suite, Step Nudge & Per-Track Playheads (`v1.1.5`)
+### 1. Generative & Modular Pattern Fill Suite, Step Nudge & Per-Track Playheads (`v1.1.7`)
 
 - **11 Modular Fill Generators (`F4` Fill -> `Where?` modes `7..17`):** `Grids Ch1–3` (25 drum maps via optional `/System/grids_nodes.bin` with automatic multi-track channel rotation and accent-to-`From-To`), `Bernoulli` (mutually exclusive gate routing), `Turing` (16-bit circular shift register with probabilistic mutation), `Shift Reg` (multi-tap / cross-track delayed echoes), `Bounce` (gravity decay writing fractional `Micro-move` timing and decaying `Volume` into free FX slots), `Fibonacci`, `Prime`, `Automata` (8-cell Wolfram ring), and `Clk Div` (`Bin` / `Prime` / `Rot`).
 
@@ -52,6 +52,8 @@ Most hardware sequencers can send basic MIDI notes and simple knob turns (MIDI C
 - **`Y` — Track Jump / Per-Track Last Step (`YEND`, `Y 1`–`Y128`):** Wrap any track back to step 1 (or selection start) early (`YEND`) for true polymeters, or jump to any 1-based step (`Y 1`–`Y128`), with queued per-track pattern commits on `YEND` / `Y 1` loop boundaries.
 - **`W` — Track Direction (`WFWD`–`WC20`):** 31 per-track playback modes: Forward (`WFWD`), Reverse (`WREV`), Pendulum (`WPNG` / `WPND`), Converge (`WCNV`), Diverge (`WDIV`), Alternating (`WALT`), Leapfrog (`WLEP`), Step Hold (`W 2X`), Pure Random (`WRND`), Drunk Walk (`WDRK`), and all 20 non-linear step tables (`WC 1`–`WC20`).
 - **`K` — Track Clock Rate (`K/ 8`–`K 4X`):** 9 per-track clock dividers and multipliers (`/ 8`, `/ 4`, `/ 3`, `/ 2`, `1X`, `3/2`, `2X`, `3X`, `4X`) with automatic proportional scaling for `Gate Length` (`G`) and `Micro-Move` (`m`), while keeping Song-mode pattern boundaries and `0xF8` MIDI Clock locked to project tempo.
+- **`Q` — Track Stop (`QOFF`, `QHLD`):** Halts an individual track's playhead at the end of the step while other tracks keep playing (`QOFF` cuts active voices/MIDI notes; `QHLD` lets notes sustain), resuming on pattern restart or Song advance.
+- **`N` — Skip Step (`NRND`, `N  1`–`N 16`):** Skips forward `1..16` rows (or a 50% probabilistic skip on `NRND`) within active per-track loop bounds.
 
 ### 3. Low-Latency Dual-Tier MIDI TX Queue & Per-Channel Priority
 - **Dual-Tier Priority Arbitration (`DIN` & `USB`):** Separates outbound traffic into a **256-byte high-priority ring (`hiBuf`)** for MIDI Clock, transport, notes, pitch bend, and program changes, and a **1,024-byte low-priority ring (`buf`)** for CC automation, multi-packet NRPN/RPN transactions, and SysEx frames.
@@ -75,21 +77,21 @@ Most hardware sequencers can send basic MIDI notes and simple knob turns (MIDI C
 - **5 Internal Synth Engines (`S1–S3`):** `ACD`, `VAP`, `PERC`, `FAT`, and `WTFM`.
 - **Stereo Samples & Live Resampling:** Stereo WAV playback, slice/beat-slice modes, zero-crossing markers, live resampling from mix/track/Line In, and optional SD-card streaming (`Stream from card`).
 - **USB Storage Mode & Custom Themes:** Mount the SD card over USB (`Config > USB > USB Storage`) and load custom `/Themes`.
-- **Memory & Footprint (`v1.1.5`):** Uses fixed static and external SDRAM buffers with no additional dynamic heap allocation for TX rings, templates, presets, or polymeter state.
+- **Memory & Footprint (`v1.1.7`):** Uses fixed static and external SDRAM buffers with no additional dynamic heap allocation for TX rings, templates, presets, or polymeter state.
 
 ---
 
 ## Installation
 
-1. Download **`PolyendTrackerOTS116.ptf`** and **`Patches.zip`** from the [Latest Release](https://github.com).
-2. Copy **`PolyendTrackerOTS116.ptf`** into `/Firmware/` on your microSD card (keep the exact 24-character filename).
+1. Download **`PolyendTrackerOTS117.ptf`** and **`Patches.zip`** from the [Latest Release](https://github.com).
+2. Copy **`PolyendTrackerOTS117.ptf`** into `/Firmware/` on your microSD card (keep the exact 24-character filename).
 3. Copy **`build/sd-assets/System/grids_nodes.bin`** into `/System/grids_nodes.bin` on your microSD card to enable all 25 Grids drum maps (optional; falls back to built-in Node 1 if omitted).
 4. Extract the `Patches/MIDI/` folder from **`Patches.zip`** to the root of your microSD card.
-5. On your Polyend Tracker, open **Config > Firmware > Firmware update**, select **`PolyendTrackerOTS116.ptf`**, and confirm.
+5. On your Polyend Tracker, open **Config > Firmware > Firmware update**, select **`PolyendTrackerOTS117.ptf`**, and confirm.
 
 *(Tip: Keep your stock `PolyendTracker_1.9.2.ptf` in `/Firmware/` as a backup for emergency pinhole recovery.)*
 
-See [`CHANGELOG.md`](CHANGELOG.md) for the full version history across `v1.0.0`–`v1.1.6`.
+See [`CHANGELOG.md`](CHANGELOG.md) for the full version history across `v1.0.0`–`v1.1.7`.
 
 ---
 

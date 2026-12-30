@@ -638,6 +638,8 @@ void Sequencer::processTrack(int t) {
             }
         }
     }
+    // [I] TrackStop holds the current voice but cannot generate further notes.
+    if (tr.stopped) return;
     // (4) micro-delay and arp counters.
     if (tr.delayActive && tr.delayCounter < 0xFFFF) ++tr.delayCounter;
     if (tr.arpActive) ++tr.arpCounter;
@@ -1164,17 +1166,22 @@ void Sequencer::advanceStep(int t) {
         const bool cut = tr.stopCutVoice;
         clearPolymeterTransient(tr);
         tr.stopped = true;
+        tr.delayActive = false;
+        clearArp(tr);
+        clearRoll(tr);
         if (cut) noteOffTrack(t, NoteOffMode::Off);
         return;
     }
     const int extraSkips = int(tr.skipSteps);
     tr.skipSteps = 0;
-    advanceStepOnce(t);
-    for (int k = 0; k < extraSkips && !tr.stopped; ++k)
-        advanceStepOnce(t);
+    if (!advanceStepOnce(t)) {
+        for (int k = 0; k < extraSkips && !tr.stopped; ++k) {
+            if (advanceStepOnce(t)) break;
+        }
+    }
 }
 
-void Sequencer::advanceStepOnce(int t) {
+bool Sequencer::advanceStepOnce(int t) {
     // spec 03 §1.4, spec 12 §C.2/§D [FW:0x11db4], docs/per_track_polymeter_design.md §3.
     TrackState& tr = tracks_[t];
     const int li = lastIndex(t);
@@ -1187,7 +1194,7 @@ void Sequencer::advanceStepOnce(int t) {
         tr.step = int16_t(ls);
         if (pendNum_[t].load(std::memory_order_relaxed))
             commitTrackPattern(t);
-        return;
+        return false;
     }
     // Track Jump (Y): YEND and Y 1 at loop start are commit boundaries.
     if (tr.jumpTarget >= 0) {
@@ -1197,14 +1204,14 @@ void Sequencer::advanceStepOnce(int t) {
         tr.step = int16_t(target);
         if (commit && pendNum_[t].load(std::memory_order_relaxed))
             commitTrackPattern(t);
-        return;
+        return true;
     }
     const int len = li - ls + 1;
     if (len <= 1) {
         tr.step = int16_t(ls);
         if (pendNum_[t].load(std::memory_order_relaxed))
             commitTrackPattern(t);
-        return;
+        return false;
     }
     if (tr.step < ls || tr.step > li) {
         if (mode == 2 || mode == 3) tr.step = int16_t(clampi(tr.step, ls, li));
@@ -1221,7 +1228,7 @@ void Sequencer::advanceStepOnce(int t) {
             if (pendNum_[t].load(std::memory_order_relaxed))
                 commitTrackPattern(t);
         }
-        return;
+        return false;
     }
     bool loopBoundary = false;
     switch (mode) {
@@ -1324,7 +1331,7 @@ void Sequencer::advanceStepOnce(int t) {
         }
         case 8: {  // 2X (hold each step twice)
             tr.dirPhase ^= 1;
-            if (tr.dirPhase == 1) return;
+            if (tr.dirPhase == 1) return false;
             loopBoundary = tr.step + 1 > li;
             tr.step = int16_t(loopBoundary ? ls : tr.step + 1);
             break;
@@ -1368,6 +1375,7 @@ void Sequencer::advanceStepOnce(int t) {
     if (loopBoundary && pendNum_[t].load(std::memory_order_relaxed)) {
         commitTrackPattern(t);
     }
+    return false;
 }
 
 void Sequencer::advanceMaster() {
@@ -1902,9 +1910,14 @@ void Sequencer::sendCcFx(int t, uint8_t letter, uint8_t value, const NoteRec& re
     if (slot >= 0) {
         if (!rendering_ && sink_ && (settings_.midiOut & 3)) {
             const uint8_t mask = uint8_t(settings_.midiOut & 3);
+            uint8_t tx[48] = {};
+            uint8_t txLen = 0;
+            bool overflow = false;
             emitCcSlot(gCcTemplate, uint8_t(slot), ch, v, [&](const uint8_t* data, uint8_t len) {
-                sink_->midiSend(mask, data, len);
+                if (len > sizeof(tx) - txLen) { overflow = true; return; }
+                for (uint8_t i = 0; i < len; ++i) tx[txLen++] = data[i];
             });
+            if (!overflow && txLen) sink_->midiSend(mask, tx, txLen);
         }
     } else if (cc <= 127) {
         sendMidi(uint8_t(0xB0 | ch), cc, v, 3);
