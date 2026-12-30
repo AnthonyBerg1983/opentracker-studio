@@ -821,6 +821,7 @@ void PatternScreen::onButton(uint8_t id, uint8_t state) {
                 }
                 break;
             }
+            [[fallthrough]];
         case btn::Left:
         case btn::Right:
             if (state != kPress) break;
