@@ -671,18 +671,21 @@ TEST(fill_shift_register_echo_cascade_and_empty_fallback) {
     for (int row = 0; row < 12; ++row) CHECK_EQ(fallback.hits[row], expected[row]);
 }
 
-TEST(fill_bounce_short_and_long_decay_floor) {
+TEST(fill_bounce_short_and_long_decay_stops) {
     Pattern p;
     for (int length : {8, 64}) {
         const Generated g = generate(p, rect(0, length - 1, 0, 0), 13, 50);
-        const int shortHits[] = {0, 2, 3, 4, 5, 6, 7};
-        const int longHits[] = {0, 16, 24, 28, 30};
+        const int shortHits[] = {0, 2, 3};
+        const int longHits[] = {0, 16, 24, 28, 30, 31};
         for (int row = 0; row < length; ++row) {
-            bool hit = length == 64 && row >= 31;
+            bool hit = false;
             if (length == 8) for (int s : shortHits) hit |= row == s;
             else for (int s : longHits) hit |= row == s;
             CHECK_EQ(g.hits[row], hit ? 1 : 0);
         }
+        const Generated fast = generate(p, rect(0, 7, 0, 0), 13, 10);
+        CHECK_EQ(fast.hits[0], 1);
+        for (int row = 1; row < 8; ++row) CHECK_EQ(fast.hits[row], 0);
     }
 }
 
@@ -710,9 +713,24 @@ TEST(fill_bounce_writes_substep_micromove_timing) {
     CHECK_EQ(p.tracks[0].steps[8].fx[1].value, 34);
     CHECK_EQ(p.tracks[0].steps[10].fx[1].value, 24);
     CHECK_EQ(p.tracks[0].steps[11].fx[1].value, 17);
-    CHECK_EQ(p.tracks[0].steps[12].fx[1].type, uint8_t(FxId::Volume));
-    CHECK_EQ(p.tracks[0].steps[12].fx[1].value, 15);
+    CHECK_EQ(p.tracks[0].steps[12].fx[0].type, uint8_t(FxId::Volume));
+    CHECK_EQ(p.tracks[0].steps[12].fx[0].value, 12);
+    CHECK(!p.tracks[0].steps[12].fx[1].used());
+    CHECK_EQ(p.tracks[0].steps[13].note, kNoteEmpty);
     CHECK_EQ(p.tracks[0].steps[7].note, kNoteEmpty);
+}
+
+TEST(fill_bounce_volume_reaches_one) {
+    Pattern p;
+    pops::FillParams f;
+    f.where = 13; f.param[13] = 11; f.from = 60;
+    pops::fill(p, rect(0, 127, 0, 0), 0, f, 0, 1, zeroRandom, nullptr);
+    CHECK_EQ(p.tracks[0].steps[35].note, 60);
+    CHECK_EQ(p.tracks[0].steps[35].fx[0].type, uint8_t(FxId::MicroMove));
+    CHECK_EQ(p.tracks[0].steps[35].fx[0].value, 52);
+    CHECK_EQ(p.tracks[0].steps[35].fx[1].type, uint8_t(FxId::Volume));
+    CHECK_EQ(p.tracks[0].steps[35].fx[1].value, 1);
+    CHECK_EQ(p.tracks[0].steps[36].note, kNoteEmpty);
 }
 
 TEST(fill_bounce_preserves_occupied_fx_slots) {

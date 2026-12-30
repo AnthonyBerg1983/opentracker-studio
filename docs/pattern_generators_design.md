@@ -43,7 +43,7 @@ If `/System/grids_nodes.bin` is missing, < 2,400 bytes, or unreadable, `Grids Ch
 | **Bernoulli** | `Prob` | 1..99 % | 70 % | Mutually exclusive coin-toss routing across selected tracks (from Track 1 triggers or an even 8th-note pulse grid). |
 | **Turing** | `Mutate` | 0..100 % | 15 % | 16-bit circular shift register per track; 0% locks a 16-step phrase, >0% flips feedback bits probabilistically. |
 | **Shift Reg** | `Offset` | 1..8 | 1 | Analog shift register echoing Track 1 triggers (or quarter-note grid) at +Offset & +2*Offset on 1 track, or cascading across tracks. |
-| **Bounce** | `Decay` | 10..95 % | 70 % | FPU gravity interval decay (L/4 initial spacing, 1-step floor) rotating across selected tracks. |
+| **Bounce** | `Decay` | 10..95 % | 70 % | Decaying intervals (L/4 initial spacing, minimum 2 steps), rotating across selected tracks until the interval drops below 0.35 steps. |
 | **Fibonacci** | `Offset` | 0..15 | 0 | 1-based Fibonacci positions (1, 2, 3, 5, 8, 13, 21, 34...) shifted by Offset + trackIndex. |
 | **Prime** | `Offset` | 0..15 | 0 | 1-based Prime positions (2, 3, 5, 7, 11, 13, 17, 19, 23...) shifted by Offset + trackIndex. |
 | **Automata** | `Rule` | 0..255 | 30 | 1D Wolfram ring evolution (minimum 8-cell width; e.g. Rules 30, 90, 110, 150). |
@@ -52,9 +52,11 @@ If `/System/grids_nodes.bin` is missing, < 2,400 bytes, or unreadable, `Grids Ch
 For Note fills, Bounce writes fractional step delays as Micro-move (`m`) and
 decaying Volume (`V`) values into free FX slots, prioritizing Micro-move.
 Volume starts at the instrument default, then follows the decay percentage
-down to a minimum of 15. Existing FX are preserved; if slots are unavailable,
+down to a minimum of 1. Existing FX are preserved; if slots are unavailable,
 the corresponding generated effects are omitted. Playback timing is quantized
 to sequencer microsteps. Instrument and FX fills add neither effect.
+If two bounces fall on the same row, the later bounce moves to the next row
+on-grid; its subsequent timing starts from that row.
 
 
 ## 4. Adding New Generators (`FillGenDesc`)

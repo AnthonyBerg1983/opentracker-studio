@@ -578,17 +578,17 @@ void generateBounce(GenContext& ctx) {
     float interval = ctx.rows > 4 ? (float(ctx.rows) / 4.0f) : 2.0f;
     if (interval < 2.0f) interval = 2.0f;
     int bounceIdx = 0, lastStep = -1;
-    while (true) {
+    while (interval >= 0.35f) {
         int step = int(std::floor(pos));
-        float frac = pos - float(step);
-        if (step <= lastStep) { step = lastStep + 1; frac = 0.0f; }
+        if (step <= lastStep) { step = lastStep + 1; pos = float(step); }
         if (step >= ctx.rows) break;
+        const float frac = pos - float(step);
         lastStep = step; ctx.hitMask[step] |= uint16_t(1u << (bounceIdx % ctx.numTracks));
         if (ctx.microMove)
             ctx.microMove[step] = uint8_t(clampi(int(std::lround(frac * 100.0f)), 0, 99));
         if (ctx.bounceVol && bounceIdx > 0)
-            ctx.bounceVol[step] = uint8_t(clampi(int(std::lround(amp)), 15, 99));
-        pos += interval; interval *= decay; amp *= decay; if (interval < 1.0f) interval = 1.0f; ++bounceIdx;
+            ctx.bounceVol[step] = uint8_t(clampi(int(std::lround(amp)), 1, 99));
+        pos += interval; interval *= decay; amp *= decay; ++bounceIdx;
     }
 }
 void generateFibPrime(GenContext& ctx) {
