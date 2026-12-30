@@ -6,7 +6,7 @@ The intended purpose of this project is to build a personal tool for interfacing
 
 It contains no Polyend code, fonts, icons, or graphics, and is not affiliated with or endorsed by Polyend.
 
-> **User Manual & Feature Guides:** See **[`docs/MANUAL.md`](docs/MANUAL.md)** for complete hardware guides covering [Per-Track Polymetric Sequencing (`Y`, `W`, `K`)](docs/polymeter_sequencer.md), [Low-Jitter MIDI TX Priority & `F7` Panic](docs/low_jitter_midi_tx.md), and [MIDI CC / NRPN / SysEx Templates & Presets](docs/midi_cc_sysex_templates.md).
+> **User Manual & Feature Guides:** See **[`docs/MANUAL.md`](docs/MANUAL.md)** for complete hardware guides covering [Generative Pattern Fill & Step Nudging (`v1.1.4`)](docs/pattern_generators_design.md), [Per-Track Polymetric Sequencing (`Y`, `W`, `K`)](docs/polymeter_sequencer.md), [Low-Jitter MIDI TX Priority & `F7` Panic](docs/low_jitter_midi_tx.md), and [MIDI CC / NRPN / SysEx Templates & Presets](docs/midi_cc_sysex_templates.md).
 
 ---
 
@@ -22,6 +22,8 @@ Most hardware sequencers can send basic MIDI notes and simple knob turns (MIDI C
 
 **OpenTracker Studio turns your Polyend Tracker into a dedicated brain and knob-box for your entire hardware studio:**
 
+- **Generative & Modular Pattern Fill Suite & Step Nudge (`v1.1.4`):**
+  Break writer's block with 11 algorithmic Fill generators (Mutable Grids drum maps, Bernoulli gates, Turing Machine shift registers, Analog Shift Register echoes, gravity Bouncing Ball with sub-step `Micro-move` & `Volume` decay, Fibonacci, Prime, Wolfram Cellular Automata, and Clock Dividers) plus instant `Rec + Up / Down` step nudging with automatic `YEND` loop-boundary protection.
 - **Polymetric & Multi-Rate Sequencing Per Track (`Y`, `W`, `K`):**
   Break out of rigid, lock-step patterns. Set independent track lengths (`Y`), run individual tracks backward, in pendulum loops, or through 20 non-linear step patterns (`W`), and divide or multiply each track's clock speed (`K`)—all while keeping your master project tempo and outgoing MIDI clock rock-solid.
 - **Sequence "Un-Sequenceable" Vintage & Complex Synths (Real-Time SysEx & NRPN):**
@@ -35,36 +37,44 @@ Most hardware sequencers can send basic MIDI notes and simple knob turns (MIDI C
 
 ---
 
-## Key Features in OpenTracker Studio (`v1.1.0`)
+## Key Features in OpenTracker Studio (`v1.1.4`)
 
-### 1. Per-Track Polymetric & Multi-Rate Sequencer (`Y`, `W`, `K`)
+### 1. Generative & Modular Pattern Fill Suite, Step Nudge & Per-Track Playheads (`v1.1.4`)
+
+- **11 Modular Fill Generators (`F4` Fill -> `Where?` modes `7..17`):** `Grids Ch1–3` (25 drum maps via optional `/System/grids_nodes.bin` with automatic multi-track channel rotation and accent-to-`From-To`), `Bernoulli` (mutually exclusive gate routing), `Turing` (16-bit circular shift register with probabilistic mutation), `Shift Reg` (multi-tap / cross-track delayed echoes), `Bounce` (gravity decay writing fractional `Micro-move` timing and decaying `Volume` into free FX slots), `Fibonacci`, `Prime`, `Automata` (8-cell Wolfram ring), and `Clk Div` (`Bin` / `Prime` / `Rot`).
+
+- **Pattern & Track Step Nudge (`Rec + Up / Down`):** Circularly rotates steps forward or backward across the active selection—or across the entire active track up to any `YEND` (`TrackJump 00`) boundary while keeping `YEND` anchored—with full Undo support.
+
+- **Per-Track Pattern Playheads:** Displays real-time playback cursors across all visible tracks simultaneously during playback.
+
+### 2. Per-Track Polymetric & Multi-Rate Sequencer (`Y`, `W`, `K`)
 - **`Y` — Track Jump / Per-Track Last Step (`YEND`, `Y 1`–`Y128`):** Wrap any track back to step 1 (or selection start) early (`YEND`) for true polymeters, or jump to any 1-based step (`Y 1`–`Y128`), with queued per-track pattern commits on `YEND` / `Y 1` loop boundaries.
 - **`W` — Track Direction (`WFWD`–`WC20`):** 31 per-track playback modes: Forward (`WFWD`), Reverse (`WREV`), Pendulum (`WPNG` / `WPND`), Converge (`WCNV`), Diverge (`WDIV`), Alternating (`WALT`), Leapfrog (`WLEP`), Step Hold (`W 2X`), Pure Random (`WRND`), Drunk Walk (`WDRK`), and all 20 non-linear step tables (`WC 1`–`WC20`).
 - **`K` — Track Clock Rate (`K/ 8`–`K 4X`):** 9 per-track clock dividers and multipliers (`/ 8`, `/ 4`, `/ 3`, `/ 2`, `1X`, `3/2`, `2X`, `3X`, `4X`) with automatic proportional scaling for `Gate Length` (`G`) and `Micro-Move` (`m`), while keeping Song-mode pattern boundaries and `0xF8` MIDI Clock locked to project tempo.
 
-### 2. Low-Latency Dual-Tier MIDI TX Queue & Per-Channel Priority
+### 3. Low-Latency Dual-Tier MIDI TX Queue & Per-Channel Priority
 - **Dual-Tier Priority Arbitration (`DIN` & `USB`):** Separates outbound traffic into a **256-byte high-priority ring (`hiBuf`)** for MIDI Clock, transport, notes, pitch bend, and program changes, and a **1,024-byte low-priority ring (`buf`)** for CC automation, multi-packet NRPN/RPN transactions, and SysEx frames.
 - **MIDI 1.0 Framing & Transaction Integrity:** Allows System Real-Time messages (`0xF8`, `0xFA`, `0xFB`, `0xFC`, `0xFE`, `0xFF`) to interleave at byte boundaries (including mid-SysEx) while protecting active multi-byte messages and NRPN/RPN/SysEx transactions from mid-packet tearing.
 - **Single-Row Global & Per-Channel Configuration (`Config > MIDI > MIDI TX priority`):**
   - Choose **`ALL`** (Omni) or configure **`CH1`–`CH16`** individually with **`Balanced`** (default), **`Clock First`**, **`Notes & Mod`**, or **`Strict FIFO`** (displaying **`Custom (Per-Ch)`** when channels differ).
 
-### 3. Universal Hardware Protocol Engine (`Patches/MIDI/<stem>.ccmap`)
+### 4. Universal Hardware Protocol Engine (`Patches/MIDI/<stem>.ccmap`)
 - **Multi-Protocol Parameter Support:** Mix standard `mode=cc`, 7-bit & 14-bit `mode=nrpn` (`CC 99/98` + `CC 6/38`), `mode=rpn` (`CC 101/100` + `CC 6/38`), and parameterized `mode=sysex` side by side inside a single synth template.
 - **Multi-Manufacturer SysEx Checksums & Multi-Byte Encoding:** Built-in real-time checksum engines (`cs`) for Roland, Yamaha, Waldorf (7-bit additive), and XOR (Korg / Ensoniq / Lexicon), plus `14bit` and split-nibble (`nib_lo_hi`, `nib_hi_lo`) value encoding, bipolar readouts (`signed=1`), and per-slot channel overrides (`channel=1..16`).
 - **Up to 64 Templates & 192 Parameters per Synth:** Human-readable plain-text INI maps organized into up to 15 signal-flow group tiles (`3 × 5` grid), documented in [`docs/midi_cc_sysex_templates.md`](docs/midi_cc_sysex_templates.md).
 
-### 4. Unified Page 2 Synth Editor (`I.Param`) & On-Device Preset Manager
+### 5. Unified Page 2 Synth Editor (`I.Param`) & On-Device Preset Manager
 - **Bank Select & Program Change Management:** Full Bank Select (`CC 0` MSB / `CC 32` LSB) and Program Change (`0xCn pp`) support—step through hardware patches live (`Prog -` / `Prog +`), assign `Program` to Page 1 **`CC A–CC F`** for per-step pattern automation, and store Program numbers inside `.ccpre` presets.
 - **Full-Synth Control on One Screen:** Press **`I.Param`** on any MIDI instrument (`Channels 1–16` / `Instruments 48–63`) to browse templates, jump across signal-flow group tiles, assign top controls to **`CC A–CC F`** on Page 1 for per-step pattern automation, or broadcast **16-Channel MIDI Panic (`F7`)**.
 - **On-Device Custom Presets (`Patches/MIDI/<stem>/<name>.ccpre`):** Save (`F4 Save As`), overwrite (`F3 Save`), and recall (`F2 Load`) up to 64 custom patches per synth (storing all 192 parameter values, `CC A–CC F` macro assignments, and Program number), with read-only **`INIT`** starter patch protection.
 - **25 Shipped Synth & Drum Machine Templates:** Includes templates and `INIT` patches for Yamaha DX7, MiniDexed, Mutable Instruments Ambika, Novation Nova, Modal Argon8/Cobalt8/Carbon8, Roland Alpha Juno-1/2/MKS-50, Roland JU-06, Behringer Model D & TD-3-MO, Korg Volca Kick, Roland TR-8 & TR-09, Novation DrumStation 808 & 909, Akai S3200XL & MPC2500, 1010music Bitbox mk2, Teenage Engineering OP-1, Empress ZOIA, Expert Sleepers Disting EX mk4, Axoloti Core, Conductive Labs NDLR, and Squarp Hermod.
 
-### 5. Full OpenTracker `2.2.9` Platform Base
+### 6. Full OpenTracker `2.2.9` Platform Base
 - **16-Track Sequencer & Tracker Mini Compatibility:** 16-track patterns, `.mt` project compatibility, and `.patch` synth presets.
 - **5 Internal Synth Engines (`S1–S3`):** `ACD`, `VAP`, `PERC`, `FAT`, and `WTFM`.
 - **Stereo Samples & Live Resampling:** Stereo WAV playback, slice/beat-slice modes, zero-crossing markers, live resampling from mix/track/Line In, and optional SD-card streaming (`Stream from card`).
 - **USB Storage Mode & Custom Themes:** Mount the SD card over USB (`Config > USB > USB Storage`) and load custom `/Themes`.
-- **Memory & Footprint (`v1.1.0`):** Uses fixed static and external SDRAM buffers with no additional dynamic heap allocation for TX rings, templates, presets, or polymeter state.
+- **Memory & Footprint (`v1.1.4`):** Uses fixed static and external SDRAM buffers with no additional dynamic heap allocation for TX rings, templates, presets, or polymeter state.
 
 ---
 
