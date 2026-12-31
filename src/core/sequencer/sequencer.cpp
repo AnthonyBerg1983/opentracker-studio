@@ -1,6 +1,3 @@
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC optimize("Os")
-#endif
 // Sequencer engine (spec 03). See sequencer.h.
 #include "sequencer/sequencer.h"
 #include "app/midi_cc_template.h"
@@ -603,6 +600,11 @@ bool Sequencer::isMuted(int t) const {
     return project_ && project_->trackMuted(t);
 }
 
+bool Sequencer::isTrackStopped(int t) const {
+    if (!validTrack(t)) return true;
+    return tracks_[t].stopped;
+}
+
 const MidiInstrument Sequencer::midiInstr(uint8_t instr) const {
     if (project_ && isMidiInstr(instr)) return project_->midiInstrument(instr - 48);
     return MidiInstrument{};
@@ -1174,14 +1176,14 @@ void Sequencer::advanceStep(int t) {
     }
     const int extraSkips = int(tr.skipSteps);
     tr.skipSteps = 0;
-    if (!advanceStepOnce(t)) {
+    if (!advanceStepOnce(t, extraSkips > 0)) {
         for (int k = 0; k < extraSkips && !tr.stopped; ++k) {
-            if (advanceStepOnce(t)) break;
+            if (advanceStepOnce(t, true)) break;
         }
     }
 }
 
-bool Sequencer::advanceStepOnce(int t) {
+bool Sequencer::advanceStepOnce(int t, bool skipping) {
     // spec 03 §1.4, spec 12 §C.2/§D [FW:0x11db4], docs/per_track_polymeter_design.md §3.
     TrackState& tr = tracks_[t];
     const int li = lastIndex(t);
@@ -1209,6 +1211,7 @@ bool Sequencer::advanceStepOnce(int t) {
     const int len = li - ls + 1;
     if (len <= 1) {
         tr.step = int16_t(ls);
+        if (skipping && mode == 8) tr.dirPhase = 0;
         if (pendNum_[t].load(std::memory_order_relaxed))
             commitTrackPattern(t);
         return false;
@@ -1330,8 +1333,13 @@ bool Sequencer::advanceStepOnce(int t) {
             break;
         }
         case 8: {  // 2X (hold each step twice)
-            tr.dirPhase ^= 1;
-            if (tr.dirPhase == 1) return false;
+            if (skipping) {
+                // [I] N advances rows rather than consuming hold phases.
+                tr.dirPhase = 0;
+            } else {
+                tr.dirPhase ^= 1;
+                if (tr.dirPhase == 1) return false;
+            }
             loopBoundary = tr.step + 1 > li;
             tr.step = int16_t(loopBoundary ? ls : tr.step + 1);
             break;
@@ -1911,13 +1919,15 @@ void Sequencer::sendCcFx(int t, uint8_t letter, uint8_t value, const NoteRec& re
         if (!rendering_ && sink_ && (settings_.midiOut & 3)) {
             const uint8_t mask = uint8_t(settings_.midiOut & 3);
             uint8_t tx[48] = {};
+            static_assert(sizeof(tx) >= sizeof(CcSlot::msg),
+                          "CC slot transaction buffer must fit a complete SysEx slot");
             uint8_t txLen = 0;
             bool overflow = false;
             emitCcSlot(gCcTemplate, uint8_t(slot), ch, v, [&](const uint8_t* data, uint8_t len) {
                 if (len > sizeof(tx) - txLen) { overflow = true; return; }
                 for (uint8_t i = 0; i < len; ++i) tx[txLen++] = data[i];
             });
-            if (!overflow && txLen) sink_->midiSend(mask, tx, txLen);
+            if (!overflow && txLen) sink_->midiSendTransaction(mask, tx, txLen);
         }
     } else if (cc <= 127) {
         sendMidi(uint8_t(0xB0 | ch), cc, v, 3);

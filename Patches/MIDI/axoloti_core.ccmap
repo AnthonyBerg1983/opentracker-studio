@@ -8,7 +8,6 @@
 name=AxolotiCore
 channel_base=0
 device_id=0
-program_base=0
 
 ; --- Params (Assignable Patch Dials 1-8 -> CCs 20-27) ---
 [slot.0]

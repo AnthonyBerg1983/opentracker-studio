@@ -88,4 +88,6 @@ Scales **when** a track advances relative to the project tempo (`1X` = 1 step pe
 
 - **`N` — Skip Step (`NRND`, `N  1`–`N 16`):** Skips forward `1..16` steps immediately at the end of the current step (wrapping cleanly within the track's active loop bounds), or chooses a 50% probabilistic skip when set to `NRND` (`0`).
 
+  With `W 2X`, `N` skips rows rather than consuming hold phases; the landing row starts a new hold.
+
   On a row with `Y`, the jump destination takes precedence over `N`. On a row with `Q`, the track stops on that row instead of applying the skip.

@@ -7,7 +7,6 @@
 name=Cobalt8
 channel_base=0
 device_id=0
-program_base=0
 
 ; --- Osc1 ---
 
@@ -577,11 +576,8 @@ max=4
 default=0
 encoding=7bit
 checksum=none
-
-
-
-; --- FX ---
 options_from=36
+; --- FX ---
 [slot.47]
 group=FX
 label=Delay Mode

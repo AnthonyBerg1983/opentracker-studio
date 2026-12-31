@@ -1684,6 +1684,45 @@ TEST(cc_template_msg_tokens_stay_byte_aligned) {
     CHECK_EQ(buildCcMessage(t, 0, 0, 1, buf, sizeof(buf)), 0);
 }
 
+TEST(cc_template_checksum_start_zero_includes_framing_byte) {
+    const char* ini = R"(
+[slot.0]
+mode=sysex
+msg=F0 43 05 cs F7
+checksum=roland
+[slot.1]
+mode=sysex
+msg=F0 43 05 cs F7
+checksum=roland
+cs_start=0
+[slot.2]
+mode=sysex
+msg=F0 43 05 cs F7
+checksum=roland
+cs_start=1
+[slot.3]
+mode=sysex
+msg=F0 43 05 cs F7
+checksum=roland
+cs_start=-1
+[slot.4]
+mode=sysex
+msg=43 05 cs
+checksum=roland
+)";
+    CcTemplate t;
+    CHECK(parseCcTemplate(ini, std::strlen(ini), t));
+    const uint8_t expected[] = {0x38, 0x48, 0x38, 0x38};
+    for (uint8_t slot = 0; slot < 4; ++slot) {
+        uint8_t buf[32] = {};
+        CHECK_EQ(buildCcMessage(t, slot, 0, 0, buf, sizeof(buf)), 5);
+        CHECK_EQ(buf[3], expected[slot]);
+    }
+    uint8_t unframed[32] = {};
+    CHECK_EQ(buildCcMessage(t, 4, 0, 0, unframed, sizeof(unframed)), 3);
+    CHECK_EQ(unframed[2], 0x38);
+}
+
 TEST(cc_template_values_are_clamped_not_wrapped) {
     const char* ini =
         "[synth]\ndevice_id=300\n"
@@ -2087,6 +2126,10 @@ TEST(cc_shipped_templates_parse_and_stay_on_the_wire_format) {
             if (!s.valid) continue;
             CHECK(s.group < t.groupCount);
             CHECK(s.label[0] != 0);
+            if (ccSlotControlType(t, uint8_t(i)) == CcControlType::Enum)
+                CHECK(ccSlotOptionCount(t, uint8_t(i)) >= 2);
+            if (ccSlotControlType(t, uint8_t(i)) == CcControlType::Range)
+                CHECK(ccSlotOptionCount(t, uint8_t(i)) == 0);
             if (s.mode == CcSlotMode::Cc) CHECK(s.cc <= 127);
             if (s.mode != CcSlotMode::SysEx) continue;
             CHECK(s.msgLen > 0);
@@ -2159,14 +2202,14 @@ TEST(cc_sequencer_fx_follows_template_and_isolates_channels) {
     a.setCurrentInstrument(kFirstMidiInstrument);   // Ch1 owns the template
     const char* ini =
         "[slot.0]\nlabel=S0\nmode=sysex\nmsg=F0 7D ch vv F7\n[slot.1]\nlabel=S1\nmode=cc\ncc=31\n"
-        "[slot.4]\nlabel=S4\nmode=cc\ncc=34\n[slot.7]\nlabel=S7\nmode=cc\ncc=37\n";
+        "[slot.4]\nlabel=S4\nmode=cc\ncc=34\nchannel=10\n[slot.7]\nlabel=S7\nmode=cc\ncc=37\n";
     CHECK(parseCcTemplate(ini, std::strlen(ini), gCcTemplate));
     gCcTemplate.ownerChannel = 0;
 
-    // Ch1 (owner): CC A..F -> slot 1, slot 1, slot 7, raw CC 11, slot 4, Program Change.
+    // Ch1 (owner): slot 4 uses its explicit channel 10 override.
     const std::vector<uint8_t> own = playCcFxLetters(h, 0);
     const std::vector<uint8_t> wantOwn = {0xB0, 31, 100, 0xB0, 31, 100, 0xB0, 37, 100,
-                                          0xB0, 11, 100, 0xB0, 34, 100, 0xC0, 100};
+                                          0xB0, 11, 100, 0xB9, 34, 100, 0xC0, 100};
     CHECK(own == wantOwn);
 
     // Ch10 (not the owner): raw stock CC numbers, no template output at all.
@@ -2274,30 +2317,42 @@ TEST(cc_preset_backup_failure_and_recovery) {
     CHECK(!h.fs.exists(bak.c_str()));
     CHECK(!h.fs.exists(tmp.c_str()));
 
-    strict.failRestoreFrom = bak;
-    CHECK(!a.saveCcPreset("preset_01"));
+    // Interrupted save: only .bak remains. Install the new .tmp directly
+    // over the missing target and remove .bak after success.
+    strict.failRenameFrom.clear();
+    strict.failRestoreFrom.clear();
+    CHECK(h.fs.rename(path.c_str(), bak.c_str()));
     CHECK(!h.fs.exists(path.c_str()));
     CHECK(h.fs.files[bak] == old);
-    CHECK(!h.fs.exists(tmp.c_str()));
-    strict.failRestoreFrom.clear();
-    CHECK(!a.saveCcPreset("preset_01"));
-    CHECK(h.fs.files[path] == old);
-
-    CHECK(h.fs.rename(path.c_str(), bak.c_str()));
-    CHECK(!a.saveCcPreset("preset_01"));
-    CHECK(h.fs.files[path] == old);
-    CHECK(!h.fs.exists(bak.c_str()));
-
-    strict.failRenameFrom.clear();
-    strict.failRemove = bak;
+    gCcTemplate.values[0] = 99;
     CHECK(a.saveCcPreset("preset_01"));
-    CHECK(h.fs.files[bak] == old);
+    CHECK(h.fs.exists(path.c_str()));
+    CHECK(!h.fs.exists(bak.c_str()));
     gCcTemplate.values[0] = 0;
     CHECK(a.loadCcPreset("preset_01"));
     CHECK_EQ(gCcTemplate.values[0], 99);
+
+    const auto previous = h.fs.files[path];
+    strict.failRemove = bak;
+    gCcTemplate.values[0] = 88;
+    CHECK(a.saveCcPreset("preset_01"));
+    CHECK(h.fs.files[bak] == previous);
+    const auto installed = h.fs.files[path];
+    CHECK(installed != previous);
+
+    gCcTemplate.values[0] = 77;
+    CHECK(!a.saveCcPreset("preset_01"));
+    CHECK(h.fs.files[path] == installed);
+    CHECK(h.fs.files[bak] == previous);
+    CHECK(!h.fs.exists(tmp.c_str()));
+
     strict.failRemove.clear();
     CHECK(a.saveCcPreset("preset_01"));
     CHECK(!h.fs.exists(bak.c_str()));
+    CHECK(!h.fs.exists(tmp.c_str()));
+    gCcTemplate.values[0] = 0;
+    CHECK(a.loadCcPreset("preset_01"));
+    CHECK_EQ(gCcTemplate.values[0], 77);
 }
 
 TEST(cc_page2_soft_keys_and_dynamic_presets) {
@@ -2790,7 +2845,8 @@ TEST(cc_nrpn_sequencer_fx_emits_identical_packets) {
 TEST(cc_sequencer_fx_submits_complete_transactions_per_track) {
     struct RecordingMidi : FakeMidi {
         std::vector<std::vector<uint8_t>> calls;
-        bool send(MidiPortId p, const uint8_t* data, uint32_t len) override {
+        bool sendTransaction(MidiPortId p, const uint8_t* data, uint32_t len,
+                             MidiTxPolicy) override {
             if (len && data[0] == 0xB0) calls.emplace_back(data, data + len);
             return FakeMidi::send(p, data, len);
         }
@@ -2975,6 +3031,49 @@ cc=13
     CHECK_EQ(a.midiChProgram(0), 42u);
 }
 
+TEST(cc_preset_program_change_precedes_recall) {
+    Harness h;
+    App& a = *h.app;
+    IStorage& fs = *a.hal().storage;
+    fs.mkdir("Patches");
+    fs.mkdir("Patches/MIDI");
+    fs.mkdir("Patches/MIDI/test_program");
+    writeText(fs, "Patches/MIDI/test_program.ccmap",
+              "[synth]\nname=Test\nchannel_base=1\n[slot.0]\nlabel=Cut\ncc=74\n");
+    writeText(fs, "Patches/MIDI/test_program/with_program.ccpre",
+              "[preset]\ntemplate=test_program\nprogram=42\nv0=64\n");
+    writeText(fs, "Patches/MIDI/test_program/no_program.ccpre",
+              "[preset]\ntemplate=test_program\nv0=64\n");
+    a.setCurrentInstrument(kFirstMidiInstrument + 9);
+    CHECK(a.loadCcTemplateForInstrument("test_program"));
+    a.cfg.midiOut = 3;
+    h.midi.sent.clear();
+    CHECK(a.loadCcPreset("with_program"));
+    CHECK((h.midi.sent == std::vector<uint8_t>{0xC9, 42, 0xC9, 42}));
+    CHECK_EQ(a.midiChProgram(9), 42u);
+    a.tickCcRecall();
+    a.tickCcRecall();
+    CHECK((h.midi.sent == std::vector<uint8_t>{0xC9, 42, 0xC9, 42}));
+    a.tickCcRecall();
+    CHECK((h.midi.sent == std::vector<uint8_t>{0xC9, 42, 0xC9, 42,
+                                                0xB9, 74, 64, 0xB9, 74, 64}));
+    h.midi.sent.clear();
+    CHECK(a.loadCcPreset("with_program"));
+    CHECK((h.midi.sent == std::vector<uint8_t>{0xC9, 42, 0xC9, 42}));
+    a.tickCcRecall();
+    CHECK_EQ(h.midi.sent.size(), 4u);
+    a.tickCcRecall();
+    CHECK_EQ(h.midi.sent.size(), 4u);
+    a.tickCcRecall();
+    CHECK_EQ(h.midi.sent.size(), 10u);
+    h.midi.sent.clear();
+    CHECK(a.loadCcPreset("no_program"));
+    CHECK(h.midi.sent.empty());
+    CHECK_EQ(a.midiChProgram(9), 42u);
+    a.tickCcRecall();
+    CHECK((h.midi.sent == std::vector<uint8_t>{0xB9, 74, 64, 0xB9, 74, 64}));
+}
+
 TEST(cc_preset_legacy_without_cc_fields_loads_cleanly) {
     Harness h;
     App& a = *h.app;
@@ -3080,10 +3179,21 @@ TEST(cc_page2_f7_panic_sends_all_notes_off_and_stops_recall) {
     CHECK(a.saveCcPreset("preset_01"));
     CHECK(a.loadCcPreset("preset_01"));
 
-    // Tap F7 Panic: stops recall and sends 48 packets (3 CCs x 16 channels).
+    // Tap F7 Panic: stops recall and sends 16 atomic 9-byte transactions.
     h.midi.sent.clear();
+    h.midi.transactions.clear();
     h.tap(btn::F7);
     CHECK_EQ(h.midi.sent.size(), 144u);
+    CHECK_EQ(h.midi.transactions.size(), 16u);
+
+    for (uint8_t ch = 0; ch < 16; ++ch) {
+        if (ch >= h.midi.transactions.size()) break;
+        const std::vector<uint8_t>& tx = h.midi.transactions[ch];
+        const uint8_t st = uint8_t(0xB0u | ch);
+        const std::vector<uint8_t> want = {st, 120, 0, st, 121, 0, st, 123, 0};
+        CHECK(tx == want);
+        CHECK_EQ(tx.size(), 9u);
+    }
 
     // Verify the packet stream: [0xB0|ch, 120, 0], [0xB0|ch, 121, 0], [0xB0|ch, 123, 0] for ch 0..15.
     size_t n = 0;

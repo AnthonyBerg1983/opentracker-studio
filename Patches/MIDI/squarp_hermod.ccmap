@@ -8,7 +8,6 @@
 name=SquarpHermod
 channel_base=0
 device_id=0
-program_base=1
 
 ; --- Perf (Mod Wheel & Sustain) ---
 

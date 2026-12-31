@@ -7,7 +7,6 @@
 name=Argon8
 channel_base=0
 device_id=0
-program_base=0
 
 ; --- Osc1 ---
 [slot.0]
@@ -172,11 +171,8 @@ max=7
 default=0
 encoding=7bit
 checksum=none
-
-
-
-; --- Filter ---
 options=Off|Phase|Window|Sync|Ring|FM|HardSnc|MinMod
+; --- Filter ---
 [slot.14]
 group=Filter
 label=Cutoff

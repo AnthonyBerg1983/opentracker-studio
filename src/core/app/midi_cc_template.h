@@ -26,7 +26,7 @@
 //   min=0
 //   max=127
 //   checksum=none         ; none | roland | yamaha | waldorf | xor
-//   cs_start=1            ; first byte index included in checksum (default 1)
+//   cs_start=1            ; first byte index included in checksum (-1 = auto)
 //   cs_end=-1             ; last byte index included (default -1 = last before F7)
 //   encoding=7bit         ; 7bit | 14bit | nib_lo_hi | nib_hi_lo (two `vv` bytes)
 //   signed=0              ; 0 | 1: bipolar display (raw - (min+max+1)/2) on range slots
@@ -112,7 +112,7 @@ struct CcSlot {
     uint8_t defaultVal = 0;       // value loaded into values[N] when the template loads
     uint8_t flags = 0;            // bit 0 = skip_recall (opt out of bulk preset recall), bit 1 = signed (bipolar display)
     CcChecksum checksum = CcChecksum::kNone;
-    int8_t csStart = 1;           // first msg byte index in checksum range
+    int8_t csStart = -1;          // first checksum byte index (-1 = automatic)
     int8_t csEnd = -1;            // last msg byte index (-1 = last before F7)
     CcEncoding encoding = CcEncoding::Bit7;  // value encoding for multi-byte SysEx slots
     uint8_t msg[32] = {};         // literal bytes; token positions tracked separately

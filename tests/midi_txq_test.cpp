@@ -176,6 +176,33 @@ TEST(system_realtime_preserves_active_nrpn_transaction) {
         CHECK_EQ(out[i + 1], nrpn[i]);
 }
 
+TEST(realtime_pending_counter_tracks_enqueue_and_drain) {
+    MidiTxQueue q;
+    const uint8_t realtime[] = {0xF8, 0xFA, 0xFC};
+    CHECK_EQ(q.rtPendingCount, 0u);
+    const uint8_t note[] = {0x90, 60, 100};
+    CHECK(q.pushTransaction(note, sizeof(note), 0));
+    CHECK_EQ(q.rtPendingCount, 0u);
+    for (uint8_t byte : realtime) {
+        CHECK(q.pushTransaction(&byte, 1, 0));
+    }
+    CHECK_EQ(q.rtPendingCount, 3u);
+    std::vector<uint8_t> out;
+    CHECK_EQ(q.pump(1, 0, [&](uint8_t b) { out.push_back(b); }), 1u);
+    CHECK_EQ(q.rtPendingCount, 2u);
+    CHECK_EQ(q.pump(2, 0, [&](uint8_t b) { out.push_back(b); }), 2u);
+    CHECK(out == std::vector<uint8_t>(realtime, realtime + 3));
+    CHECK_EQ(q.rtPendingCount, 0u);
+
+    const uint8_t bundled[] = {0xFA, 0xF8};
+    CHECK(q.pushTransaction(bundled, sizeof(bundled), 0));
+    CHECK_EQ(q.rtPendingCount, 2u);
+    out.clear();
+    CHECK_EQ(q.pump(2, 0, [&](uint8_t b) { out.push_back(b); }), 2u);
+    CHECK(out == std::vector<uint8_t>(bundled, bundled + 2));
+    CHECK_EQ(q.rtPendingCount, 0u);
+}
+
 TEST(din_pump_realtime_respects_pacing_budgets) {
     static MidiTxQueue q;
     q = MidiTxQueue{};

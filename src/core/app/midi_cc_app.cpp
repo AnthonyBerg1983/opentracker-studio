@@ -139,13 +139,12 @@ bool App::sendCcSlot(uint8_t slot, uint8_t value) {
     const int ch = activeMidiChannel();
     if (ch < 0 || gCcTemplate.ownerChannel != uint8_t(ch)) return false;
     const uint8_t mask = uint8_t(cfg.midiOut & 3);
-    const CcSlot& s = gCcTemplate.slots[slot];
-    // Per-slot channel override: explicit 1-based channel wins over the instrument channel.
-    const uint8_t txCh = (s.channel >= 1 && s.channel <= 16) ? uint8_t(s.channel - 1) : uint8_t(ch);
     uint8_t tx[48] = {};
+    static_assert(sizeof(tx) >= sizeof(CcSlot::msg),
+                  "CC slot transaction buffer must fit a complete SysEx slot");
     uint8_t txLen = 0;
     bool overflow = false;
-    const bool ok = emitCcSlot(gCcTemplate, slot, txCh, value, [&](const uint8_t* data, uint8_t len) {
+    const bool ok = emitCcSlot(gCcTemplate, slot, uint8_t(ch), value, [&](const uint8_t* data, uint8_t len) {
         if (len > sizeof(tx) - txLen) { overflow = true; return; }
         for (uint8_t i = 0; i < len; ++i) tx[txLen++] = data[i];
     });
@@ -215,24 +214,17 @@ bool App::saveCcPreset(const char* name) {
         return false;
     }
 
-    if (f.exists(bakPath)) {
-        if (f.exists(path)) {
-            if (!f.remove(bakPath)) {
-                f.remove(tmpPath);
-                return false;
-            }
-        } else if (!f.rename(bakPath, path)) {
-            f.remove(tmpPath);
-            return false;
-        }
-    }
-
     if (!f.exists(path)) {
         if (!f.rename(tmpPath, path)) {
             f.remove(tmpPath);
             return false;
         }
+        if (f.exists(bakPath)) f.remove(bakPath);
     } else {
+        if (f.exists(bakPath) && !f.remove(bakPath)) {
+            f.remove(tmpPath);
+            return false;
+        }
         if (!f.rename(path, bakPath)) {
             f.remove(tmpPath);
             return false;
@@ -299,7 +291,13 @@ bool App::loadCcPreset(const char* name) {
     }
     markProjectDirty();
 
-    startCcRecall(uint8_t(ch));
+    const bool sendProgram = (parsed.ccFieldMask & uint8_t(1u << 6)) &&
+                             parsed.program <= 127 && hal_.midi;
+    if (sendProgram) {
+        const uint8_t msg[2] = {uint8_t(0xC0 | ch), parsed.program};
+        routeMidi(*hal_.midi, uint8_t(cfg.midiOut & 3), msg, sizeof(msg));
+    }
+    startCcRecall(uint8_t(ch), sendProgram ? 2 : 0);
     return true;
 }
 
@@ -308,8 +306,7 @@ void App::startCcRecall(uint8_t ch, uint8_t initialDelay) {
     recall_.active = true;
     recall_.ch = ch;
     recall_.nextSlot = 0;
-    // Debounce (~2 ticks / ~15 ms) before transmitting slot 0 so rapid
-    // preset scrolling cancels intermediate streams before flooding DIN MIDI.
+    // The delay counts App::loop() passes, not a guaranteed wall-clock time.
     recall_.waitTicks = initialDelay;
 }
 
@@ -351,12 +348,10 @@ void App::midiPanic() {
     recall_.active = false;
     if (!hal_.midi) return;
     const uint8_t mask = uint8_t(cfg.midiOut & 3);
-    static const uint8_t kPanicCcs[3] = {120, 121, 123};
     for (uint8_t ch = 0; ch < 16; ++ch) {
-        for (uint8_t cc : kPanicCcs) {
-            const uint8_t msg[3] = {uint8_t(0xB0u | ch), cc, 0};
-            routeMidi(*hal_.midi, mask, msg, 3);
-        }
+        const uint8_t st = uint8_t(0xB0u | ch);
+        const uint8_t msg[9] = {st, 120, 0, st, 121, 0, st, 123, 0};
+        routeMidiTransaction(*hal_.midi, mask, msg, sizeof(msg));
     }
 }
 

@@ -17,7 +17,7 @@ namespace ot {
 
 namespace {
 
-constexpr int kMaxLine = 128;
+constexpr int kMaxLine = 320;
 constexpr int kMaxTok = 8;
 constexpr size_t kMaxMsg = sizeof(CcSlot::msg);
 constexpr uint8_t kNone = 0xFF;
@@ -482,12 +482,8 @@ bool parseCcTemplate(const char* text, size_t len, CcTemplate& out) {
             // SysEx with split-nibble encoding: two 4-bit nibbles, full 8-bit 0x00..0xFF split into two 4-bit nibbles 0x00..0x0F.
             if (s.min < 0) s.min = 0; else if (s.min > 255) s.min = 255;
             if (s.max < 0) s.max = 0; else if (s.max > 255) s.max = 255;
-        } else if (s.mode == CcSlotMode::Nrpn) {
-            // 7-bit NRPN: a single 7-bit data byte, range 0..127.
-            if (s.min < 0) s.min = 0; else if (s.min > 127) s.min = 127;
-            if (s.max < 0) s.max = 0; else if (s.max > 127) s.max = 127;
         } else {
-            // Default: 7-bit CC, 7-bit SysEx, or any other single-data-byte mode.
+            // CC, 7-bit NRPN/RPN, and other single-data-byte modes.
             if (s.min < 0) s.min = 0; else if (s.min > 127) s.min = 127;
             if (s.max < 0) s.max = 0; else if (s.max > 127) s.max = 127;
         }
@@ -555,7 +551,7 @@ uint8_t buildCcMessage(const CcTemplate& tmpl, uint8_t slot, uint8_t channel,
 
     if (s.checksum != CcChecksum::kNone && s.csIndex < n) {
         // Default range skips the F0 / F7 framing bytes.
-        int start = s.csStart > 0 ? s.csStart : (out[0] == 0xF0 ? 1 : 0);
+        int start = s.csStart >= 0 ? s.csStart : (out[0] == 0xF0 ? 1 : 0);
         int last = s.csEnd >= 0 ? s.csEnd : ((n > 1 && out[n - 1] == 0xF7) ? int(n) - 2 : int(n) - 1);
         if (last >= int(n)) last = int(n) - 1;
         out[s.csIndex] = ccChecksum(out, start, last, s.csIndex, s.checksum);
@@ -586,6 +582,7 @@ bool emitCcSlotPackets(const CcTemplate& t, uint8_t slot, uint8_t channel, uint8
     if (!t.valid || slot >= t.slotCount) return false;
     const CcSlot& s = t.slots[slot];
     if (!s.valid) return false;
+    if (s.channel >= 1 && s.channel <= 16) channel = uint8_t(s.channel - 1);
     channel &= 0x0F;
     value &= 0x7F;
     switch (s.mode) {

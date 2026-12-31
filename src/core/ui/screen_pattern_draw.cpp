@@ -381,54 +381,56 @@ void PatternScreen::drawGridVertical(Gfx& g, bool threeTracks) {
     wg::bottomFade(g, th, 0, gy, right - 1, gh - 1, bg);
 
     const uint32_t tc = gc(th, kGcTrough);
-    auto drawFullTrough = [&](int tx0, int tw, int r) {
+    auto drawFullTrough = [&](int tx0, int tw, int r, uint32_t color) {
         if (r < 0 || tw <= 0) return;
         const int T = bandTop(r);
         if (th.flag(slot::kFlagCursorRowGrad)) {
-            g.gradientRect(tx0, T - 11, tw, 10, wg::mix(bg, tc, 23), wg::mix(bg, tc, 223));
-            g.gradientRect(tx0, T + pitch, tw, 10, wg::mix(bg, tc, 223), wg::mix(bg, tc, 23));
+            g.gradientRect(tx0, T - 11, tw, 10, wg::mix(bg, color, 23), wg::mix(bg, color, 223));
+            g.gradientRect(tx0, T + pitch, tw, 10, wg::mix(bg, color, 223), wg::mix(bg, color, 23));
         } else {
-            g.fill(tx0, T - 11, tw, 10, tc);
-            g.fill(tx0, T + pitch, tw, 10, tc);
+            g.fill(tx0, T - 11, tw, 10, color);
+            g.fill(tx0, T + pitch, tw, 10, color);
         }
-        g.fill(tx0, T + pitch - 1, tw, 1, tc);
+        g.fill(tx0, T + pitch - 1, tw, 1, color);
     };
 
     if (playing) {
         int activeRow = -1, activeX0 = 0, activeW = 0;
-        bool otherBegun = false;
+        const uint32_t dim = wg::mix(bg, tc, 96);
 
-        for (int v = 0; v < nT; ++v) {
-            const int t = firstTrack + v;
-            if (t >= kTrackCount) break;
+        for (int pass = 0; pass < 2; ++pass) {
+            bool begun = false;
+            for (int v = 0; v < nT; ++v) {
+                const int t = firstTrack + v;
+                if (t >= kTrackCount) break;
 
-            const int ps = a.seq.step(t);
-            int trRow = -1;
-            for (int r = 0; r < kRows; ++r)
-                if (rowStep[r] == ps) { trRow = r; break; }
-            if (trRow < 0) continue;
+                const int ps = a.seq.step(t);
+                int trRow = -1;
+                for (int r = 0; r < kRows; ++r)
+                    if (rowStep[r] == ps) { trRow = r; break; }
+                if (trRow < 0) continue;
 
-            int tx0 = trackX(v) + 1;
-            int tw = L.trackW - 1;
-            if (tx0 + tw > right - 1) tw = (right - 1) - tx0;
-            if (tw <= 0) continue;
+                int tx0 = trackX(v) + 1;
+                int tw = L.trackW - 1;
+                if (tx0 + tw > right - 1) tw = (right - 1) - tx0;
+                if (tw <= 0) continue;
 
-            if (t == track) {
-                activeRow = trRow;
-                activeX0 = tx0;
-                activeW = tw;
-            } else {
-                if (!otherBegun) {
-                    g.rectsBegin(tc);
-                    otherBegun = true;
+                if (t == track) {
+                    activeRow = trRow;
+                    activeX0 = tx0;
+                    activeW = tw;
+                } else if (int(a.trackMuted(t) || a.seq.isTrackStopped(t)) == pass) {
+                    if (!begun) { g.rectsBegin(pass ? dim : tc); begun = true; }
+                    g.rectsAdd(tx0, bandTop(trRow) + pitch - 1, tw, 1);
                 }
-                g.rectsAdd(tx0, bandTop(trRow) + pitch - 1, tw, 1);
             }
+            if (begun) g.rectsEnd();
         }
-        if (otherBegun) g.rectsEnd();
-        drawFullTrough(activeX0, activeW, activeRow);
+        const bool dimActive = track >= 0 && track < kTrackCount &&
+                               (a.trackMuted(track) || a.seq.isTrackStopped(track));
+        drawFullTrough(activeX0, activeW, activeRow, dimActive ? dim : tc);
     } else {
-        drawFullTrough(1, right - 2, wrapRow);
+        drawFullTrough(1, right - 2, wrapRow, tc);
     }
     // 8. Vertical separators [15] with their AA columns: a cached RAM_G
     //    fragment (2.x M0, Gfx::cached), static while the view does not change.

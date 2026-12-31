@@ -2,7 +2,19 @@
 
 All notable changes to **OpenTracker Studio** are documented in this file.
 
-## - 2026-12-30 (`v1.1.7` / `PolyendTrackerOTS117.ptf`)
+## Unreleased (`v1.1.8` / `PolyendTrackerOTS118.ptf`)
+
+### Fixed & Hardened
+- Restored one-to-one pad entry for stock Fill modes while retaining full-range mapping for generators.
+- Preset loading queues a saved Program Change before CC/SysEx recall, with a two-loop-pass initial delay.
+- Skip Step advances actual rows under `W 2X`, preserving Track Jump and Track Stop precedence.
+- Avoided realtime MIDI descriptor scans when no high-priority realtime message is pending.
+- Updated the MIDI template guide and removed ignored `program_base` keys from shipped templates.
+- Honored `cs_start=0` when calculating SysEx checksums.
+
+---
+
+## - 2026-12-30 (`v1.1.8` / `PolyendTrackerOTS118.ptf`)
 
 ### Per-Track Stop (`Q`), Skip Step (`N`) & MIDI / Preset Hardening
 
@@ -65,7 +77,7 @@ All notable changes to **OpenTracker Studio** are documented in this file.
   - Added `MidiTxPolicy::kAtomic` (default) to preserve complete message ordering across multi-packet transactions (using highest constituent urgency while still interleaving System Real-Time `0xF8`–`0xFF` bytes at legal byte boundaries) and `MidiTxPolicy::kSplittable` when cross-tier reordering is explicitly requested.
   - Enforced two-phase all-or-nothing queue admission and explicit MIDI status-byte framing validation (`>= 0x80`), rejecting unframed running-status payloads before queue insertion.
 - **Diagnostics & Regression Coverage:**
-  - Added `rtPreemptCount`, `atomicAccepted`, `splittableAccepted`, `mixedPriorityCount`, `admissionFailCount`, `sysexContinuationCount`, and `invalidFramingCount` counters to `MidiTxQueue`, plus end-to-end boot/apply/reboot 16-channel tests and a 10-case `DIN` + `USB` wire-order test matrix.
+  - Added the `rtPreemptCount` counter to `MidiTxQueue`, plus end-to-end boot/apply/reboot 16-channel tests and a 10-case `DIN` + `USB` wire-order test matrix.
 
 ---
 

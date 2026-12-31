@@ -3006,6 +3006,60 @@ TEST(track_stop_and_skip_step) {
     }
 }
 
+TEST(skip_step_advances_rows_under_w2x_hold_mode) {
+    for (int skips : {1, 2, 16}) {
+        Rig r(60.0f);
+        r.seq.currentPattern()->tracks[0].lastStep = 7;
+        r.fxA(0, 0, uint8_t(FxId::SkipStep), skips);
+        r.fxB(0, 0, uint8_t(FxId::TrackDirection), 8);
+        r.seq.play(0);
+        const int landed = (1 + skips) % 8;
+        CHECK(recordTrackSteps(r, 0, 4) ==
+              std::vector<int>({0, landed, landed, (landed + 1) % 8}));
+    }
+    {
+        Rig r(60.0f);
+        r.seq.currentPattern()->tracks[0].lastStep = 7;
+        r.fxB(0, 0, uint8_t(FxId::TrackDirection), 8);
+        r.seq.play(0);
+        CHECK(recordTrackSteps(r, 0, 2) == std::vector<int>({0, 0}));
+        r.fxA(0, 0, uint8_t(FxId::SkipStep), 1);
+        for (int step : {2, 2, 3}) {
+            runTrackAdvances(r, 0, 1);
+            CHECK_EQ(r.seq.step(0), step);
+        }
+    }
+    {
+        Rig r(60.0f);
+        r.seq.currentPattern()->tracks[0].lastStep = 7;
+        r.fxA(0, 2, uint8_t(FxId::SkipStep), 2);
+        r.fxB(0, 2, uint8_t(FxId::TrackDirection), 8);
+        r.seq.playSelection(2, 5, 0, 0, true);
+        CHECK(recordTrackSteps(r, 0, 4) == std::vector<int>({2, 5, 5, 2}));
+    }
+    {
+        Rig r(60.0f);
+        r.seq.currentPattern()->tracks[0].lastStep = 7;
+        r.fxB(0, 0, uint8_t(FxId::TrackDirection), 8);
+        r.fxA(0, 1, uint8_t(FxId::SkipStep), 2);
+        r.fxB(0, 1, uint8_t(FxId::TrackJump), 5);
+        r.seq.play(0);
+        CHECK(recordTrackSteps(r, 0, 5) == std::vector<int>({0, 0, 1, 4, 4}));
+    }
+    {
+        Rig r(60.0f);
+        r.seq.currentPattern()->tracks[0].lastStep = 7;
+        r.fxB(0, 0, uint8_t(FxId::TrackDirection), 8);
+        r.fxA(0, 1, uint8_t(FxId::SkipStep), 2);
+        r.fxB(0, 1, uint8_t(FxId::TrackStop), 1);
+        r.seq.play(0);
+        CHECK(recordTrackSteps(r, 0, 3) == std::vector<int>({0, 0, 1}));
+        runTrackAdvances(r, 0, 2);
+        CHECK_EQ(r.seq.step(0), 1);
+        CHECK(r.seq.isTrackStopped(0));
+    }
+}
+
 TEST(skip_step_does_not_skip_track_jump) {
     for (int skips : {1, 2}) {
         for (bool jumpInFxA : {false, true}) {

@@ -188,6 +188,7 @@ public:
     bool externalClockLost() const { return extBpm_ == 0.0f; }  // "NO CLK"
     int step(int track = 0) const { return validTrack(track) ? tracks_[track].step : 0; }
     int microStep(int track = 0) const { return validTrack(track) ? tracks_[track].micro : 0; }
+    bool isTrackStopped(int t) const;
     int masterMicroStep() const { return masterMicro_; }
     int masterStep() const { return masterStep_; }
     // Pattern position that drives the pattern end: wraps at the base pattern
@@ -314,7 +315,7 @@ private:
     void stepStart(int t);
     void handleNote(int t, Pending& p);
     void advanceStep(int t);
-    bool advanceStepOnce(int t);
+    bool advanceStepOnce(int t, bool skipping = false);
     void patternEnd();
     void swapBuffers();
     void afterSwap();

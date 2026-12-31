@@ -511,6 +511,7 @@ public:
 class FakeMidi : public ot::IMidiPort {
 public:
     std::vector<uint8_t> sent;
+    std::vector<std::vector<uint8_t>> transactions;
     std::deque<uint8_t> in;
     size_t sentUsb = 0, sentDin = 0;   // bytes sent per port
     uint8_t txPriorityGlobal = 0;
@@ -525,6 +526,11 @@ public:
         sent.insert(sent.end(), d, d + n);
         (p == ot::MidiPortId::kUsb ? sentUsb : sentDin) += n;
         return true;
+    }
+    bool sendTransaction(ot::MidiPortId p, const uint8_t* d, uint32_t n,
+                         ot::MidiTxPolicy) override {
+        if (d && n) transactions.emplace_back(d, d + n);
+        return send(p, d, n);
     }
     uint32_t receive(ot::MidiPortId p, uint8_t* dst, uint32_t cap) override {
         if (p != ot::MidiPortId::kUsb) return 0;

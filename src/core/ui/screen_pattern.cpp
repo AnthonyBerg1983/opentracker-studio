@@ -1258,8 +1258,8 @@ void PatternScreen::onPad(uint8_t pad, uint8_t state) {
                 const auto* desc = pops::fillGenDesc(f.where);
                 const int lo = desc ? desc->paramMin : 1;
                 const int hi = desc ? desc->paramMax : 128;
-                f.param[f.where] = int16_t(pops::fillGenDesc(f.where) ? mapPadToRange(pad, lo, hi)
-                                                                      : clampi(v + lo, lo, hi));
+                f.param[f.where] = int16_t(desc && desc->fn ? mapPadToRange(pad, lo, hi)
+                                                            : clampi(v + lo, lo, hi));
             } break;
             case 2:
                 if (col == 1) break;

@@ -6,7 +6,6 @@
 name=Ambika
 channel_base=0
 device_id=0
-program_base=0
 
 ; Performance
 
@@ -553,12 +552,8 @@ min=0
 max=19
 encoding=7bit
 checksum=none
-
-
-
-
-; --- FX ---
 options_from=41
+; --- FX ---
 [slot.50]
 group=FX
 label=Fuzz

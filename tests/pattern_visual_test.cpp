@@ -85,6 +85,59 @@ TEST(pattern_display_list_budget) {
     }
 }
 
+TEST(pattern_playhead_batches_keep_muted_and_active_tracks_separate) {
+    Harness h;
+    h.tap(btn::Play);
+    h.run(20);
+
+    auto checkPlayheads = [&](bool muted) {
+        CHECK(render(h) < Ui::kDlFrameWords);
+        const Theme& th = h.app->ui.th();
+        const uint32_t normal = th.slot(slot::kGrid + 13);
+        const uint32_t dim = wg::mix(th.slot(slot::kGrid + 1), normal, 96);
+        uint32_t colour = 0;
+        int batch = 0, prim = -1, x0 = 0, y0 = 0;
+        int batches[3] = {-1, -1, -1};
+        bool half = false;
+        for (const std::string& line : h.disp.last) {
+            unsigned c;
+            int x, y;
+            if (std::sscanf(line.c_str(), "COLOR %x", &c) == 1) colour = c;
+            else if (std::sscanf(line.c_str(), "BEGIN %d", &x) == 1) {
+                prim = x;
+                half = false;
+                ++batch;
+            } else if (line == "END") {
+                prim = -1;
+            } else if (prim == IDisplay::kRects &&
+                       std::sscanf(line.c_str(), "VERTEX %d %d", &x, &y) == 2) {
+                if (!half) {
+                    x0 = x;
+                    y0 = y;
+                } else if (y == y0 && x == x0 + 184 && x0 >= 214 &&
+                           (x0 - 214) % 186 == 0) {
+                    const int track = (x0 - 214) / 186;
+                    if (track < 3) {
+                        batches[track] = batch;
+                        CHECK_EQ(colour, muted && track == 0 ? dim : normal);
+                    }
+                }
+                half = !half;
+            }
+        }
+        CHECK(batches[0] >= 0);
+        CHECK(batches[1] >= 0);
+        CHECK(batches[2] >= 0);
+        CHECK_EQ(batches[1], batches[2]);
+        if (muted) CHECK(batches[0] != batches[1]);
+        else CHECK_EQ(batches[0], batches[1]);
+    };
+
+    checkPlayheads(false);
+    h.app->setTrackMute(1, true);
+    checkPlayheads(true);
+}
+
 TEST(pattern_status_follows_cursor_when_stopped) {
     Harness h;
     for (int i = 0; i < 13; ++i) h.tap(btn::Down);

@@ -978,6 +978,30 @@ TEST(fill_popup_reads_selected_grids_node_from_sd) {
     CHECK_EQ(a.pattern().tracks[0].steps[3].note, 36);
 }
 
+TEST(fill_pad_entry_preserves_stock_and_generator_ranges) {
+    Harness h;
+    PatternScreen& p = pe(h);
+    h.tap(btn::Rec);
+    h.tap(btn::F4);
+    p.fill[0].where = 4;
+    h.tap(btn::F2);
+    for (int where : {4, 5, 6}) {
+        p.fill[0].where = int16_t(where);
+        h.pad(0);
+        CHECK_EQ(p.fill[0].param[where], 1);
+        h.pad(47);
+        CHECK_EQ(p.fill[0].param[where], 48);
+    }
+    p.fill[0].where = 7;
+    h.pad(47);
+    CHECK_EQ(p.fill[0].param[7], 25);
+    p.fill[0].where = 17;
+    h.pad(0);
+    CHECK_EQ(p.fill[0].param[17], 1);
+    h.pad(47);
+    CHECK_EQ(p.fill[0].param[17], 3);
+}
+
 TEST(fill_popup_all_generator_parameters_and_prime_undo) {
     Harness h;
     App& a = *h.app;

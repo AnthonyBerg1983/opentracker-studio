@@ -74,6 +74,10 @@ public:
     virtual void metronomeClick(bool accent, uint8_t velocity) = 0;
     // Complete MIDI message or atomic transaction for the ports in portMask.
     virtual void midiSend(uint8_t portMask, const uint8_t* bytes, uint8_t len) = 0;
+    virtual void midiSendTransaction(uint8_t portMask, const uint8_t* bytes, uint8_t len,
+                                     MidiTxPolicy = MidiTxPolicy::kAtomic) {
+        midiSend(portMask, bytes, len);
+    }
 
     // 2.x synth slots (docs/MINI_PLAN.md §3; audio/synth_bank.h). Track 0..15.
     // A new note on a track releases that track's previous synth note (or

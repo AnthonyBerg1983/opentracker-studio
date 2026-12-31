@@ -1,6 +1,3 @@
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC optimize("Os")
-#endif
 #include "app/app.h"
 #include "app/synth_chase.h"
 #include "app/synth_presets.h"

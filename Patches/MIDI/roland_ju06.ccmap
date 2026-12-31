@@ -7,7 +7,6 @@
 name=RolandJU06
 channel_base=0
 device_id=0
-program_base=0
 
 ; --- DCO ---
 [slot.0]

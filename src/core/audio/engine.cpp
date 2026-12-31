@@ -466,6 +466,13 @@ void AudioEngine::midiSend(uint8_t portMask, const uint8_t* bytes, uint8_t len) 
     routeMidi(*midi_, portMask, bytes, len);
 }
 
+void AudioEngine::midiSendTransaction(uint8_t portMask, const uint8_t* bytes, uint8_t len,
+                                      MidiTxPolicy policy) {
+    if (offline_ || !midi_) return;   // MIDI is suppressed while rendering (spec 03 §1.1)
+    if (inHook_) BlockProfile::inc(prof_.nMidiOut);
+    routeMidiTransaction(*midi_, portMask, bytes, len, policy);
+}
+
 void AudioEngine::previewBuffer(const int16_t* data, uint32_t frames, bool stereo, uint32_t avail, uint32_t step) {
     raw_.active = false;
     if (!data || !frames) return;

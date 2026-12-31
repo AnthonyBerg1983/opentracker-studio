@@ -7,7 +7,6 @@
 name=TD3MO
 channel_base=0
 device_id=0
-program_base=0
 
 ; --- Filter ---
 [slot.0]

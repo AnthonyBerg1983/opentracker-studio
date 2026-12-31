@@ -5,7 +5,6 @@
 name=TheNDLR
 channel_base=0
 device_id=0
-program_base=1
 
 [slot.0]
 group=Harmony

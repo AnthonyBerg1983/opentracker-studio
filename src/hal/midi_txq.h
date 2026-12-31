@@ -36,6 +36,7 @@ struct MidiTxQueue {
     Descriptor hiDesc[kHiDescSize] = {};
     volatile uint32_t loDescHead = 0, loDescTail = 0;
     volatile uint32_t hiDescHead = 0, hiDescTail = 0;
+    volatile uint8_t rtPendingCount = 0;
     bool active = false;
     bool activeHigh = false;
     uint32_t activePos = 0, activeRemaining = 0;
@@ -170,6 +171,7 @@ struct MidiTxQueue {
         const uint32_t size = high ? kHiSize : kSize;
         volatile uint32_t& h = high ? hiHead : head;
         volatile uint32_t& dh = high ? hiDescHead : loDescHead;
+        if (high && n == 1 && d[0] >= 0xF8) ++rtPendingCount;
         for (uint32_t i = 0; i < n; ++i) {
             const uint32_t p = h + i;
             dst[p & (size - 1)] = d[i];
@@ -291,6 +293,7 @@ struct MidiTxQueue {
     template <class Put>
     bool popRealtime(Put put, uint32_t nowUs, uint32_t aheadBytes,
                      uint32_t byteUs, uint32_t& byteIndex) {
+        if (rtPendingCount == 0) return false;
         retireRealtimeDescriptors();
         for (uint32_t i = hiDescTail; i != hiDescHead; ++i) {
             Descriptor& d = hiDesc[i & (kHiDescSize - 1)];
@@ -299,6 +302,7 @@ struct MidiTxQueue {
             const uint8_t b = hiBuf[pos & (kHiSize - 1)];
             if (b < 0xF8) continue;
             d.consumed = true;
+            --rtPendingCount;
             if (active) ++rtPreemptCount;
             put(b);
             ++byteIndex;

@@ -360,6 +360,8 @@ public:
     void engineBlockUpdate(float smoothedTempoBpm) override { tempo_ = smoothedTempoBpm > 0.0f ? smoothedTempoBpm : tempo_; }
     void metronomeClick(bool accent, uint8_t velocity) override;
     void midiSend(uint8_t portMask, const uint8_t* bytes, uint8_t len) override;
+    void midiSendTransaction(uint8_t portMask, const uint8_t* bytes, uint8_t len,
+                             MidiTxPolicy policy = MidiTxPolicy::kAtomic) override;
     void synthNoteOn(uint8_t track, const SynthNoteOn& n) override;
     void synthNoteOff(uint8_t track, NoteOffMode mode) override;
     void synthApplyFx(uint8_t track, uint8_t type, uint8_t value) override;
