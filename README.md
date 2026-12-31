@@ -45,7 +45,7 @@ Most hardware sequencers can send basic MIDI notes and simple knob turns (MIDI C
 
 - **Pattern & Track Step Nudge (`Rec + Up / Down`):** Circularly rotates steps forward or backward across the active selection—or across the entire active track up to any `YEND` (`TrackJump 00`) boundary while keeping `YEND` anchored—with full Undo support.
 
-- **Per-Track Pattern Playheads:** Displays real-time playback cursors across all visible tracks simultaneously during playback.
+- **Per-Track Pattern Playheads:** Displays real-time playback cursors across all visible tracks simultaneously during playback (automatically dimming muted or `Q`-stopped tracks).
 - **USB Mass Storage Re-Entry Recovery:** Automatically clears stalled bulk endpoints and resets Bulk-Only Transport state when re-entering USB Storage mode after an un-ejected exit.
 
 ### 2. Per-Track Polymetric & Multi-Rate Sequencer (`Y`, `W`, `K`, `Q`, `N`)
@@ -62,7 +62,7 @@ Most hardware sequencers can send basic MIDI notes and simple knob turns (MIDI C
   - Choose **`ALL`** (Omni) or configure **`CH1`–`CH16`** individually with **`Balanced`** (default), **`Clock First`**, **`Notes & Mod`**, or **`Strict FIFO`** (displaying **`Custom (Per-Ch)`** when channels differ).
 
 ### 4. Universal Hardware Protocol Engine (`Patches/MIDI/<stem>.ccmap`)
-- **Multi-Protocol Parameter Support:** Mix standard `mode=cc`, 7-bit & 14-bit `mode=nrpn` (`CC 99/98` + `CC 6/38`), `mode=rpn` (`CC 101/100` + `CC 6/38`), and parameterized `mode=sysex` side by side inside a single synth template.
+- **Multi-Protocol Parameter Support & Atomic Sequencer Routing:** Mix standard `mode=cc`, 7-bit & 14-bit `mode=nrpn` (`CC 99/98` + `CC 6/38`), `mode=rpn` (`CC 101/100` + `CC 6/38`), and parameterized `mode=sysex` side by side inside a single synth template—with atomic multi-packet sequencer FX framing and per-slot `channel=1..16` overrides active during both UI editing and pattern playback.
 - **Multi-Manufacturer SysEx Checksums & Multi-Byte Encoding:** Built-in real-time checksum engines (`cs`) for Roland, Yamaha, Waldorf (7-bit additive), and XOR (Korg / Ensoniq / Lexicon), plus `14bit` and split-nibble (`nib_lo_hi`, `nib_hi_lo`) value encoding, bipolar readouts (`signed=1`), and per-slot channel overrides (`channel=1..16`).
 - **Up to 64 Templates & 192 Parameters per Synth:** Human-readable plain-text INI maps organized into up to 15 signal-flow group tiles (`3 × 5` grid), documented in [`docs/midi_cc_sysex_templates.md`](docs/midi_cc_sysex_templates.md).
 
