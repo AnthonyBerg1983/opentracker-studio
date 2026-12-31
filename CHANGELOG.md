@@ -2,19 +2,33 @@
 
 All notable changes to **OpenTracker Studio** are documented in this file.
 
-## Unreleased (`v1.1.8` / `PolyendTrackerOTS118.ptf`)
+## - 2026-12-31 (`v1.1.8` / `PolyendTrackerOTS118.ptf`)
+
+
+### MIDI / Template Hardening, Preset Program Recall & Sequencer Refinements
+
 
 ### Fixed & Hardened
-- Restored one-to-one pad entry for stock Fill modes while retaining full-range mapping for generators.
-- Preset loading queues a saved Program Change before CC/SysEx recall, with a two-loop-pass initial delay.
-- Skip Step advances actual rows under `W 2X`, preserving Track Jump and Track Stop precedence.
-- Avoided realtime MIDI descriptor scans when no high-priority realtime message is pending.
-- Updated the MIDI template guide and removed ignored `program_base` keys from shipped templates.
-- Honored `cs_start=0` when calculating SysEx checksums.
 
+- **Atomic Sequencer CC FX & Per-Slot Channel Overrides (`Sequencer::sendCcFx`):** Routes multi-packet NRPN/RPN sequencer FX emissions through `ISequencerSink::midiSendTransaction()` (`MidiTxPolicy::kAtomic`) and honors `CcSlot::channel` (`1..16`) overrides identically to UI editing.
+
+- **Template Parser & Shipped `.ccmap` Schema Fixes:** Raised `kMaxLine` to `320` so long enum `options=` lists never truncate, honored `cs_start=0` in SysEx checksum calculation, fixed displaced `options=` / `options_from=` keys in `modal_argon8.ccmap`, `modal_carbon8.ccmap`, `modal_cobalt8.ccmap`, and `mutable_ambika.ccmap`, and removed ignored `program_base` keys.
+
+- **Preset Program Change Recall & Streamlined Backup Recovery:** Queues a saved Program Change (`0xCn pp`) before paced CC/SysEx recall with a two-loop-pass initial delay, and avoids redundant FAT rename round-trips during `.ccpre.bak` recovery.
+
+- **Skip Step (`N`) Under `W 2X` & Stock Fill Pad Entry:** Advances actual rows when `Skip Step` is combined with `W 2X` (preserving `Y` and `Q` precedence), and restores 1:1 pad entry for stock Fill modes while keeping proportional mapping for modular generators.
+
+- **Muted & Stopped Track Playhead Dimming:** Dims neighbor track step-bar playheads in the Pattern grid when a track is muted or stopped (`QOFF` / `QHLD`).
+
+
+### Optimized
+
+- **Real-Time Audio & Sequencer `-O2` Compilation:** Restored `-O2` optimization on `app.cpp` and `sequencer.cpp` for maximum DSP and sequencer CPU headroom.
+
+- **`O(1)` Real-Time Fast-Path & Batched MIDI Panic:** Short-circuits `MidiTxQueue::popRealtime()` via `rtPendingCount` when no realtime bytes are queued, and batches `App::midiPanic()` into 16 x 9-byte atomic per-channel transactions.
 ---
 
-## - 2026-12-30 (`v1.1.8` / `PolyendTrackerOTS118.ptf`)
+## - 2026-12-30 (`v1.1.7` / `PolyendTrackerOTS117.ptf`)
 
 ### Per-Track Stop (`Q`), Skip Step (`N`) & MIDI / Preset Hardening
 
