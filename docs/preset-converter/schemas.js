@@ -192,6 +192,21 @@
     return { patches };
   }
 
+  function decodeDxSingle(data, fileName) {
+    if (data.length !== 163 || data[0] !== 0xf0 || data[1] !== 0x43 ||
+        data[2] > 15 || data[3] !== 0 || data[4] !== 1 || data[5] !== 0x1b ||
+        data[162] !== 0xf7) return { error: "Invalid Yamaha DX7 VCED patch" };
+    let sum = 0;
+    for (let i = 6; i <= 161; i++) {
+      if (data[i] > 127) return { error: "Invalid Yamaha DX7 VCED data" };
+      sum += data[i];
+    }
+    if ((sum & 127) !== 0) return { error: "Yamaha DX7 VCED checksum failed" };
+    const name = dxName(data.subarray(151, 161), 0);
+    return { patches: [{ name: name === "Patch 01" ? fileName.replace(/\.syx$/i, "") : name,
+                         program: null, baseOffset: 6, rawBytes: data.slice(6, 161) }] };
+  }
+
   function decodeGeneric(tmpl, data, fileName) {
     const packets = splitSysex(data);
     if (!packets.length) return { error: "No valid SysEx packet found" };
@@ -200,7 +215,7 @@
       const p = packets[i];
       const header = tmpl.dumpHeader || [];
       const matchesHeader = header.length === 0 || header.every((b, j) => p[j] === b);
-      if (!matchesHeader) continue;
+      if (!matchesHeader || (tmpl.dumpLen && p.length !== tmpl.dumpLen)) continue;
       let name = fileName.replace(/\.syx$/i, "").trim();
       if (packets.length > 1) name += ` ${i + 1}`;
       patches.push({
@@ -218,7 +233,8 @@
 
   window.OT_PRESET_SCHEMAS = {
     decodeByTemplate(tmpl, data, fileName) {
-      if (tmpl.bankFormat === "alpha_juno_bld") {
+      const stem = tmpl.stem.toLowerCase();
+      if (tmpl.bankFormat === "alpha_juno_bld" || stem === "alpha_juno") {
         if (data.length >= 16 * 266 || data.length === 54) return decodeAlphaBank(data, fileName);
         const packets = splitSysex(data);
         if (packets.some((packet) =>
@@ -228,8 +244,10 @@
           return { skipInfo: "MKS-50 Patch/Chord metadata (contains tone pointers, no synth parameters)" };
         }
       }
-      if (tmpl.bankFormat === "dx7_vmem") {
+      if (tmpl.bankFormat === "dx7_vmem" || stem === "minidexed" || stem === "yamaha_dx7") {
         if (data.length === 4104) return decodeDxBank(data);
+        if (data.length === 163) return decodeDxSingle(data, fileName);
+        return { error: "Expected a Yamaha DX7 VCED patch or VMEM bank" };
       }
       return decodeGeneric(tmpl, data, fileName);
     }

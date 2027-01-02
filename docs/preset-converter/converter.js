@@ -72,7 +72,15 @@
         if (key === "min") curSlot.min = parseInt(value, 10) || 0;
         else if (key === "max") curSlot.max = parseInt(value, 10) || 127;
         else if (key === "rx_offset") curSlot.rxOffset = parseInt(value, 10);
+        else if (key === "msg" && stem.toLowerCase() === "yamaha_dx7") {
+          const match = /^F0 43 10 ([0-9a-f]{2}) ([0-7][0-9a-f]) vv F7$/i.exec(value);
+          if (match) curSlot.dxOffset = 6 + parseInt(match[1], 16) * 128 + parseInt(match[2], 16);
+        }
       }
+    }
+    for (const slot of tmpl.slots) {
+      if (slot && slot.rxOffset < 0 && slot.dxOffset >= 6 && slot.dxOffset < 151)
+        slot.rxOffset = slot.dxOffset;
     }
     return tmpl;
   }
@@ -223,6 +231,14 @@
     if (!activeTemplate) {
       setStatus("Select or drop a .ccmap template first.", "err");
       log("Error: No .ccmap template loaded.", "err");
+      return;
+    }
+    if (!activeTemplate.slots.some((slot) => slot && slot.rxOffset >= 0)) {
+      dlBtn.disabled = true;
+      lastZipBlob = null;
+      singlePreset = null;
+      setStatus("The selected template has no supported SysEx parameter mappings.", "err");
+      log("No mapped parameters: this template cannot convert SysEx dumps.", "err");
       return;
     }
     dlBtn.disabled = true;

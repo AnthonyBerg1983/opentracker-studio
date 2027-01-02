@@ -6,6 +6,8 @@ The intended purpose of this project is to build a personal tool for interfacing
 
 It contains no Polyend code, fonts, icons, or graphics, and is not affiliated with or endorsed by Polyend.
 
+> **Preset Converter:** Convert supported `.syx` patches and banks to `.ccpre` files locally in your browser with the [Preset Converter](https://anthonyberg1983.github.io/opentracker-studio/preset-converter/).
+
 > **User Manual & Feature Guides:** See **[`docs/MANUAL.md`](docs/MANUAL.md)** for complete hardware guides covering [Generative Pattern Fill & Step Nudging (`v1.1.8`)](docs/pattern_generators_design.md), [Per-Track Polymetric Sequencing (`Y`, `W`, `K`, `Q`, `N`)](docs/polymeter_sequencer.md), [Low-Jitter MIDI TX Priority & `F7` Panic](docs/low_jitter_midi_tx.md), and [MIDI CC / NRPN / SysEx Templates & Presets](docs/midi_cc_sysex_templates.md).
 
 ---
