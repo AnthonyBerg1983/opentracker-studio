@@ -4,11 +4,12 @@ All notable changes to **OpenTracker Studio** are documented in this file.
 
 ## - 2027-01-02 (`v1.1.9` / `PolyendTrackerOTS119.ptf`)
 
-### Bidirectional MIDI Sync, Multi-Target Macros & Native SysEx Preset / Bank Browser
+### Bidirectional MIDI Sync, Multi-Target Macros & Folder-Based Preset / Bank Browser
 
 ### Added
 - **Bidirectional CC, NRPN, RPN & SysEx Parameter Sync (`App::midiByte` / `applyCcSysExRx`):** Updates live template values and Instrument Parameters UI in real time from incoming CC, 7-bit/14-bit NRPN/RPN, incoming Program Change (`0xCn pp`), single-parameter SysEx (`rx_msg=`), and bulk SysEx voice dumps (`dump_header=`, `dump_len=`, `rx_offset=`) without echoing incoming traffic back to MIDI out, plus manual dump requests via **`Shift + F2` (`dump_req=`)** and optional **`auto_dump=1`**.
 - **7 Multi-Target Template Macros (`M1`–`M7`, `0xF0`–`0xF6`):** Adds up to 7 configurable macros per template (`[macro.0]`–`[macro.6]` in `.ccmap` or on-device via Page 2 group tiles) with up to 4 simultaneous CC/NRPN/SysEx targets each, signed `-100%..+100%` depth scaling, unipolar/bipolar modes, custom labels, Page 1 **`CC A–CC F`** assignment, Pattern FX readout, and `.ccpre` preset persistence.
+- **Client-Side Browser Preset Converter (`docs/preset-converter/`):** Zero-dependency GitHub Pages web tool that batch-converts single `.syx` patches and multi-patch `.syx` banks (Roland Alpha Juno / MKS-50 `BLD` and Yamaha DX7 / MiniDexed `VMEM` / `VCED`) into ready-to-extract `Patches/MIDI/<stem>/<BankFolder>/<Patch>.ccpre` ZIP archives.
 - **Auto-Load Preset Scrolling & `INIT` Default Recall:** Scrolling the Page 2 preset list recalls `.ccpre` and `.syx` presets automatically (hold **`Shift`** while scrolling to select a save target silently without recalling); selecting **`INIT`** recalls `INIT.ccpre` when present or resets all template parameters and macros to their defaults.
 - **Native Single-Patch `.syx` & Folder-Based Bank Support:** Lists single-patch `.syx` files (`<= 16 KiB`) and subdirectories (`[BankFolder]`) inside `Patches/MIDI/<stem>/` directly in Column 0; opening a bank (`F2 Open`) displays `Back` at Row 0, patch position (`1/N`), and all `.ccpre` / `.syx` patches inside that folder, uses delta-only recall when scrolling, and saves (`F3 Save` / `F4 Save As`) directly inside the active bank folder.
 

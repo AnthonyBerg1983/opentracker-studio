@@ -33,13 +33,13 @@ Most hardware sequencers can send basic MIDI notes and simple knob turns (MIDI C
 - **Keep Your Timing Rock-Solid When Things Get Busy (Per-Channel MIDI Priority):**
   MIDI cables can only carry one byte at a time. When you automate multiple synth knobs at once, that flood of data can clog the cable and make your drum machine's clock drift or delay your notes. OpenTracker Studio uses an intelligent two-lane traffic system: timing-critical messages (clock, notes, pitch bend) jump straight to the front of the line ahead of heavy knob automation. Even better, you can set priority rules **per MIDI channel**—so your tightest drum machine or lead synth always gets priority, while older vintage gear gets gentle, strictly ordered delivery (`Strict FIFO`) so its buffer never chokes.
 - **Control Every Synth From One Screen—No Manual-Digging or Mapping One Knob at a Time:**
-  On stock firmware—and most hardware sequencers—controlling external gear means flipping through a PDF manual to look up a CC number, manually assigning that single knob to a slot, and repeating that tedious process every time you want to tweak a new parameter. OpenTracker Studio eliminates that friction completely. Load a synth template and press **`I.Param`** for **full, immediate manipulation of up to 192 clearly labeled controls** on one screen—organized into clean, logical groups (Oscillators, Filter, Envelopes, LFOs, Mod Matrix) with human-readable names and values, plus room to save up to **64 custom patches** per synth directly to your SD card. Because every synth template is just a simple, plain-text file (`.ccmap`), **anyone can create a map for a new piece of gear**—or paste a synth's MIDI manual into an AI assistant to generate a ready-to-import controller map in seconds.
+  On stock firmware—and most hardware sequencers—controlling external gear means flipping through a PDF manual to look up a CC number, manually assigning that single knob to a slot, and repeating that tedious process every time you want to tweak a new parameter. OpenTracker Studio eliminates that friction completely. Load a synth template and press **`I.Param`** for **full, immediate manipulation of up to 192 clearly labeled controls** on one screen—organized into clean, logical groups (Oscillators, Filter, Envelopes, LFOs, Mod Matrix) with human-readable names and values, plus room to organize custom `.ccpre` / `.syx` presets and folder-based banks directly on your SD card. Because every synth template is just a simple, plain-text file (`.ccmap`), **anyone can create a map for a new piece of gear**—or paste a synth's MIDI manual into an AI assistant to generate a ready-to-import controller map in seconds.
 - **Built for Live & Studio Stability:**
   Every feature is engineered to respect the hardware's limits—using external SDRAM so internal memory stays completely untouched, pacing patch dumps so vintage synths don't freeze, and giving you a single-button **16-Channel MIDI Panic (`F7`)** if a note ever gets stuck.
 
 ---
 
-## Key Features in OpenTracker Studio (`v1.1.8`)
+## Key Features in OpenTracker Studio (`v1.1.9`)
 
 ### 1. Generative & Modular Pattern Fill Suite, Step Nudge & Per-Track Playheads (`v1.1.8`)
 
@@ -72,6 +72,8 @@ Most hardware sequencers can send basic MIDI notes and simple knob turns (MIDI C
 - **Bank Select & Program Change Management:** Full Bank Select (`CC 0` MSB / `CC 32` LSB) and Program Change (`0xCn pp`) support—step through hardware patches live (`Prog -` / `Prog +`), assign `Program` to Page 1 **`CC A–CC F`** for per-step pattern automation, and store Program numbers inside `.ccpre` presets.
 - **Full-Synth Control on One Screen:** Press **`I.Param`** on any MIDI instrument (`Channels 1–16` / `Instruments 48–63`) to browse templates, jump across signal-flow group tiles, assign top controls to **`CC A–CC F`** on Page 1 for per-step pattern automation, or broadcast **16-Channel MIDI Panic (`F7`)**.
 - **On-Device Custom Presets (`Patches/MIDI/<stem>/<name>.ccpre`):** Save (`F4 Save As`), overwrite (`F3 Save`), and recall (`F2 Load`) up to 64 custom patches per synth (storing all 192 parameter values, `CC A–CC F` macro assignments, and Program number), with read-only **`INIT`** starter patch protection.
+- **Bidirectional CC, NRPN, RPN & SysEx Sync:** Updates template controls and UI in real time from incoming CC, 7-bit/14-bit NRPN/RPN, Program Change, single-parameter `rx_msg=`, and bulk SysEx dumps (`dump_header=`, `dump_len=`, `rx_offset=`) without echoing back to MIDI out, plus manual **`Shift + F2`** dump requests (`dump_req=`) and **`auto_dump=1`**.
+- **7 Multi-Target Template Macros (`M1`–`M7`, `0xF0`–`0xF6`):** Configure up to 7 macros per template (via `.ccmap` or Page 2 group tiles) with up to 4 simultaneous CC/NRPN/SysEx targets each, signed `-100%..+100%` depth scaling, unipolar/bipolar modes, Page 1 **`CC A–CC F`** assignment, Pattern FX readout, and `.ccpre` persistence.
 - **Preset Browsing:** Page 2 opens presets for an assigned template. Scrolling recalls changed parameters automatically; hold Shift to select without recalling. Explicit loads refresh all eligible slots. `INIT` recalls the template defaults when no INIT file exists.
 - **Native SysEx Presets:** The same browser lists `.syx` files in the template's preset folder; `.ccpre` wins for duplicate names. Files must be under 16 KiB and contain a packet matching the template. Loading decodes supported parameters; parameters absent from the file retain their previous values. Unmatched raw data is not sent.
 - **Preset Banks:** Subfolders of a template's preset folder appear as bracketed banks. Browse individual `.ccpre` and `.syx` patches inside; F3 saves and F4 Save As writes a `.ccpre` in the same bank. Multi-patch binary `.syx` banks are not supported.
@@ -82,21 +84,21 @@ Most hardware sequencers can send basic MIDI notes and simple knob turns (MIDI C
 - **5 Internal Synth Engines (`S1–S3`):** `ACD`, `VAP`, `PERC`, `FAT`, and `WTFM`.
 - **Stereo Samples & Live Resampling:** Stereo WAV playback, slice/beat-slice modes, zero-crossing markers, live resampling from mix/track/Line In, and optional SD-card streaming (`Stream from card`).
 - **USB Storage Mode & Custom Themes:** Mount the SD card over USB (`Config > USB > USB Storage`) and load custom `/Themes`.
-- **Memory & Footprint (`v1.1.8`):** Uses fixed static and external SDRAM buffers with no additional dynamic heap allocation for TX rings, templates, presets, or polymeter state.
+- **Memory & Footprint (`v1.1.9`):** Uses fixed static and external SDRAM buffers with no additional dynamic heap allocation for TX rings, templates, presets, or polymeter state.
 
 ---
 
 ## Installation
 
-1. Download **`PolyendTrackerOTS118.ptf`** and **`Patches.zip`** from the [Latest Release](https://github.com).
-2. Copy **`PolyendTrackerOTS118.ptf`** into `/Firmware/` on your microSD card (keep the exact 24-character filename).
+1. Download **`PolyendTrackerOTS119.ptf`** and **`Patches.zip`** from the [Latest Release](https://github.com).
+2. Copy **`PolyendTrackerOTS119.ptf`** into `/Firmware/` on your microSD card (keep the exact 24-character filename).
 3. Copy **`build/sd-assets/System/grids_nodes.bin`** into `/System/grids_nodes.bin` on your microSD card to enable all 25 Grids drum maps (optional; falls back to built-in Node 1 if omitted).
 4. Extract the `Patches/MIDI/` folder from **`Patches.zip`** to the root of your microSD card.
-5. On your Polyend Tracker, open **Config > Firmware > Firmware update**, select **`PolyendTrackerOTS118.ptf`**, and confirm.
+5. On your Polyend Tracker, open **Config > Firmware > Firmware update**, select **`PolyendTrackerOTS119.ptf`**, and confirm.
 
 *(Tip: Keep your stock `PolyendTracker_1.9.2.ptf` in `/Firmware/` as a backup for emergency pinhole recovery.)*
 
-See [`CHANGELOG.md`](CHANGELOG.md) for the full version history across `v1.0.0`–`v1.1.8`.
+See [`CHANGELOG.md`](CHANGELOG.md) for the full version history across `v1.0.0`–`v1.1.9`.
 
 ---
 
