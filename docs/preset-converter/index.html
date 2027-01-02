@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenTracker Studio - Preset Converter</title>
+  <style>
+    :root {
+      --bg: #111317;
+      --panel: #191d24;
+      --border: #2c3340;
+      --text: #e6ebf2;
+      --muted: #8b95a5;
+      --accent: #4ea1ff;
+      --ok: #3ddc84;
+      --warn: #f5b942;
+      --err: #ff6b6b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .wrap { max-width: 720px; margin: 0 auto; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    .sub { color: var(--muted); margin: 0 0 20px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+    label { color: var(--muted); font-size: 12px; display: block; margin-bottom: 4px; }
+    select {
+      width: 100%;
+      appearance: none;
+      -webkit-appearance: none;
+      background: var(--bg);
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='m1 1 5 5 5-5' fill='none' stroke='%238b95a5' stroke-width='1.5'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 12px center;
+      background-size: 12px 8px;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 36px 8px 10px;
+      font-size: 14px;
+    }
+    .drop {
+      border: 2px dashed var(--border);
+      border-radius: 8px;
+      padding: 32px 16px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .drop:hover, .drop.dragover {
+      border-color: var(--accent);
+      background: rgba(78, 161, 255, 0.06);
+    }
+    .drop strong { display: block; font-size: 15px; margin-bottom: 4px; }
+    .drop span { color: var(--muted); font-size: 13px; }
+    .actions { display: flex; gap: 10px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+    button {
+      background: var(--accent);
+      color: #0b1017;
+      border: 0;
+      border-radius: 6px;
+      padding: 9px 14px;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+    button.secondary { background: transparent; color: var(--muted); border: 1px solid var(--border); }
+    .chk { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; margin: 0; cursor: pointer; }
+    .status-bar {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 12px;
+      font-size: 13px;
+      margin-bottom: 14px;
+      color: var(--muted);
+    }
+    .status-bar.ok { border-color: var(--ok); color: var(--ok); }
+    .status-bar.warn { border-color: var(--warn); color: var(--warn); }
+    .status-bar.err { border-color: var(--err); color: var(--err); }
+    .log {
+      background: #0c0e12;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px 12px;
+      height: 200px;
+      overflow-y: auto;
+      font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--muted);
+    }
+    .log-ok { color: var(--ok); }
+    .log-warn { color: var(--warn); }
+    .log-err { color: var(--err); }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <h1>OpenTracker Studio - Preset Converter</h1>
+    <p class="sub">Convert single .syx patches or multi-patch .syx banks into OpenTracker .ccpre files locally in your browser.</p>
+
+    <section class="card">
+      <label for="templateSelect">Target Synth Template (.ccmap)</label>
+      <select id="templateSelect"></select>
+    </section>
+
+    <section class="card">
+      <div id="dropZone" class="drop" role="button" tabindex="0">
+        <strong>Drop .syx patch or bank files here (or click to browse)</strong>
+        <span>Supports single files, batch multi-bank drops, and custom .ccmap templates</span>
+      </div>
+      <input id="fileInput" type="file" accept=".syx,.ccmap" multiple hidden>
+      <div class="actions">
+        <button id="downloadBtn" disabled>Download .ccpre</button>
+        <button id="clearLogBtn" class="secondary" type="button">Clear Log</button>
+        <label class="chk"><input id="includeProg" type="checkbox" checked> Include Program number (0-127)</label>
+      </div>
+    </section>
+
+    <div id="status" class="status-bar">Idle</div>
+    <div id="log" class="log" aria-live="polite"></div>
+  </main>
+
+  <script src="schemas.js"></script>
+  <script src="converter.js"></script>
+</body>
+</html>
