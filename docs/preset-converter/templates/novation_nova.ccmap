@@ -1,0 +1,1417 @@
+; Novation Nova MIDI CC template (Complete: 114 plain CCs)
+; Path: Patches/MIDI/novation_nova.ccmap
+; 114 slots across 12 dynamic groups (3 x 5 grid)
+
+[synth]
+name=Nova
+channel_base=0
+device_id=0
+
+; Performance & Arp
+
+; --- Osc1 ---
+[slot.0]
+group=Osc1
+label=O1 Fine
+mode=cc
+cc=11
+max=127
+default=64
+[slot.1]
+group=Osc1
+label=O1 Soften
+mode=cc
+cc=13
+max=127
+default=0
+[slot.2]
+group=Osc1
+label=O1 PW
+mode=cc
+cc=22
+max=127
+default=64
+[slot.3]
+group=Osc1
+label=O1 Sync
+mode=cc
+cc=49
+max=127
+default=0
+
+
+; --- Osc2 ---
+[slot.4]
+group=Osc2
+label=O2 Fine
+mode=cc
+cc=23
+max=127
+default=64
+[slot.5]
+group=Osc2
+label=O2 Soften
+mode=cc
+cc=14
+max=127
+default=0
+[slot.6]
+group=Osc2
+label=O2 PW
+mode=cc
+cc=27
+max=127
+default=64
+[slot.7]
+group=Osc2
+label=O2 Sync
+mode=cc
+cc=50
+max=127
+default=0
+
+
+; --- Osc3 ---
+[slot.8]
+group=Osc3
+label=O3 Fine
+mode=cc
+cc=12
+max=127
+default=64
+[slot.9]
+group=Osc3
+label=O3 Soften
+mode=cc
+cc=15
+max=127
+default=0
+[slot.10]
+group=Osc3
+label=O3 PW
+mode=cc
+cc=42
+max=127
+default=64
+[slot.11]
+group=Osc3
+label=O3 Sync
+mode=cc
+cc=51
+max=127
+default=0
+
+
+; --- Mix ---
+[slot.12]
+group=Mix
+label=O1 Mix Lvl
+mode=cc
+cc=28
+max=127
+default=100
+[slot.13]
+group=Mix
+label=O2 Mix Lvl
+mode=cc
+cc=29
+max=127
+default=0
+[slot.14]
+group=Mix
+label=O3 Mix Lvl
+mode=cc
+cc=33
+max=127
+default=0
+[slot.15]
+group=Mix
+label=Noise Lvl
+mode=cc
+cc=30
+max=127
+default=0
+[slot.16]
+group=Mix
+label=Noise Soft
+mode=cc
+cc=24
+max=127
+default=0
+[slot.17]
+group=Mix
+label=Ring 1x3
+mode=cc
+cc=31
+max=127
+default=0
+[slot.18]
+group=Mix
+label=Ring 2x3
+mode=cc
+cc=4
+max=127
+default=0
+
+
+; --- VCF ---
+[slot.19]
+group=VCF
+label=Filt Freq
+mode=cc
+cc=105
+max=127
+default=127
+[slot.20]
+group=VCF
+label=Filt Res
+mode=cc
+cc=106
+max=127
+default=0
+[slot.21]
+group=VCF
+label=Filt Drive
+mode=cc
+cc=104
+max=127
+default=0
+[slot.22]
+group=VCF
+label=Filt Track
+mode=cc
+cc=34
+max=127
+default=64
+[slot.23]
+group=VCF
+label=Filt Env2
+mode=cc
+cc=107
+max=127
+default=64
+
+
+; --- Env1 ---
+[slot.24]
+group=Env1
+label=Env1 Atk
+mode=cc
+cc=108
+max=127
+default=0
+[slot.25]
+group=Env1
+label=Env1 Dec
+mode=cc
+cc=109
+max=127
+default=64
+[slot.26]
+group=Env1
+label=Env1 Sus
+mode=cc
+cc=110
+max=127
+default=127
+[slot.27]
+group=Env1
+label=Env1 Rel
+mode=cc
+cc=111
+max=127
+default=0
+[slot.28]
+group=Env1
+label=Env1 Vel
+mode=cc
+cc=112
+max=127
+default=64
+
+
+; --- Env2 ---
+[slot.29]
+group=Env2
+label=Env2 Dly
+mode=cc
+cc=113
+max=127
+default=0
+[slot.30]
+group=Env2
+label=Env2 Atk
+mode=cc
+cc=114
+max=127
+default=0
+[slot.31]
+group=Env2
+label=Env2 Dec
+mode=cc
+cc=115
+max=127
+default=64
+[slot.32]
+group=Env2
+label=Env2 Sus
+mode=cc
+cc=116
+max=127
+default=127
+[slot.33]
+group=Env2
+label=Env2 Rel
+mode=cc
+cc=117
+max=127
+default=0
+[slot.34]
+group=Env2
+label=Env2 Vel
+mode=cc
+cc=118
+max=127
+default=64
+
+
+; --- Env3 ---
+[slot.35]
+group=Env3
+label=Env3 Dly
+mode=cc
+cc=74
+max=127
+default=0
+[slot.36]
+group=Env3
+label=Env3 Atk
+mode=cc
+cc=75
+max=127
+default=0
+[slot.37]
+group=Env3
+label=Env3 Dec
+mode=cc
+cc=76
+max=127
+default=64
+[slot.38]
+group=Env3
+label=Env3 Sus
+mode=cc
+cc=77
+max=127
+default=127
+[slot.39]
+group=Env3
+label=Env3 Rel
+mode=cc
+cc=78
+max=127
+default=0
+[slot.40]
+group=Env3
+label=Env3 Vel
+mode=cc
+cc=79
+max=127
+default=64
+
+
+; --- LFO1 ---
+[slot.41]
+group=LFO1
+label=LFO1 Speed
+mode=cc
+cc=16
+max=127
+default=32
+[slot.42]
+group=LFO1
+label=LFO1 Delay
+mode=cc
+cc=17
+max=127
+default=0
+[slot.43]
+group=LFO1
+label=LFO1 Ofst
+mode=cc
+cc=82
+max=127
+default=64
+
+
+; --- LFO2 ---
+[slot.44]
+group=LFO2
+label=LFO2 Speed
+mode=cc
+cc=18
+max=127
+default=32
+[slot.45]
+group=LFO2
+label=LFO2 Delay
+mode=cc
+cc=19
+max=127
+default=0
+[slot.46]
+group=LFO2
+label=LFO2 Ofst
+mode=cc
+cc=83
+max=127
+default=64
+
+
+; --- FX ---
+[slot.47]
+group=FX
+label=Fx Morph
+mode=cc
+cc=8
+max=127
+default=0
+[slot.48]
+group=FX
+label=Distrt Lvl
+mode=cc
+cc=90
+max=127
+default=0
+[slot.49]
+group=FX
+label=Chor Send
+mode=cc
+cc=93
+max=127
+default=0
+[slot.50]
+group=FX
+label=Chor Speed
+mode=cc
+cc=87
+max=127
+default=32
+[slot.51]
+group=FX
+label=Chor Depth
+mode=cc
+cc=88
+max=127
+default=64
+[slot.52]
+group=FX
+label=Chor Fdbk
+mode=cc
+cc=89
+max=127
+default=0
+[slot.53]
+group=FX
+label=Rev Send
+mode=cc
+cc=91
+max=127
+default=0
+[slot.54]
+group=FX
+label=Rev Decay
+mode=cc
+cc=95
+max=127
+default=64
+[slot.55]
+group=FX
+label=Dly Send
+mode=cc
+cc=92
+max=127
+default=0
+[slot.56]
+group=FX
+label=Dly Time
+mode=cc
+cc=101
+max=127
+default=64
+[slot.57]
+group=FX
+label=Dly Fdbk
+mode=cc
+cc=102
+max=127
+default=32
+
+; --- Perf ---
+[slot.58]
+group=Perf
+label=Mod Wheel
+mode=cc
+cc=1
+max=127
+default=0
+[slot.59]
+group=Perf
+label=Arp Pat
+mode=cc
+cc=3
+max=127
+default=0
+[slot.60]
+group=Perf
+label=Porta Time
+mode=cc
+cc=5
+max=127
+default=0
+[slot.61]
+group=Perf
+label=Part Vol
+mode=cc
+cc=7
+max=127
+default=100
+[slot.62]
+group=Perf
+label=Arp Speed
+mode=cc
+cc=9
+max=127
+default=64
+[slot.63]
+group=Perf
+label=Pan
+mode=cc
+cc=10
+max=127
+default=64
+
+[slot.64]
+group=Osc1
+label=O1 Pitch E2
+mode=cc
+cc=20
+max=127
+default=64
+signed=1
+[slot.65]
+group=Osc1
+label=O1 Pch LFO1
+mode=cc
+cc=21
+max=127
+default=64
+signed=1
+[slot.66]
+group=Osc1
+label=O1 Wdth E2
+mode=cc
+cc=43
+max=127
+default=64
+signed=1
+[slot.67]
+group=Osc1
+label=O1 Wdth L1
+mode=cc
+cc=46
+max=127
+default=64
+signed=1
+[slot.68]
+group=Osc1
+label=O1 Sync E2
+mode=cc
+cc=52
+max=127
+default=64
+[slot.69]
+group=Osc1
+label=O1 Sync L1
+mode=cc
+cc=55
+max=127
+default=64
+[slot.70]
+group=Osc1
+label=O1 Soft E2
+mode=cc
+cc=61
+max=127
+default=64
+[slot.71]
+group=Osc1
+label=O1 Pitch E3
+mode=cc
+cc=66
+max=127
+default=64
+signed=1
+[slot.72]
+group=Osc1
+label=O1 Wdth L2
+mode=cc
+cc=69
+max=127
+default=64
+signed=1
+[slot.73]
+group=Osc2
+label=O2 Pitch E2
+mode=cc
+cc=25
+max=127
+default=64
+signed=1
+[slot.74]
+group=Osc2
+label=O2 Pch LFO1
+mode=cc
+cc=26
+max=127
+default=64
+signed=1
+[slot.75]
+group=Osc2
+label=O2 Wdth E2
+mode=cc
+cc=44
+max=127
+default=64
+signed=1
+[slot.76]
+group=Osc2
+label=O2 Wdth L1
+mode=cc
+cc=47
+max=127
+default=64
+signed=1
+[slot.77]
+group=Osc2
+label=O2 Sync E2
+mode=cc
+cc=53
+max=127
+default=64
+[slot.78]
+group=Osc2
+label=O2 Sync L1
+mode=cc
+cc=56
+max=127
+default=64
+[slot.79]
+group=Osc2
+label=O2 Soft E2
+mode=cc
+cc=62
+max=127
+default=64
+[slot.80]
+group=Osc2
+label=O2 Pitch E3
+mode=cc
+cc=67
+max=127
+default=64
+signed=1
+[slot.81]
+group=Osc2
+label=O2 Wdth L2
+mode=cc
+cc=70
+max=127
+default=64
+signed=1
+[slot.82]
+group=Osc3
+label=O3 Pitch E2
+mode=cc
+cc=40
+max=127
+default=64
+signed=1
+[slot.83]
+group=Osc3
+label=O3 Pch LFO1
+mode=cc
+cc=41
+max=127
+default=64
+signed=1
+[slot.84]
+group=Osc3
+label=O3 Wdth E2
+mode=cc
+cc=45
+max=127
+default=64
+signed=1
+[slot.85]
+group=Osc3
+label=O3 Wdth L1
+mode=cc
+cc=48
+max=127
+default=64
+signed=1
+[slot.86]
+group=Osc3
+label=O3 Sync E2
+mode=cc
+cc=54
+max=127
+default=64
+[slot.87]
+group=Osc3
+label=O3 Sync L1
+mode=cc
+cc=57
+max=127
+default=64
+[slot.88]
+group=Osc3
+label=O3 Soft E2
+mode=cc
+cc=63
+max=127
+default=64
+[slot.89]
+group=Osc3
+label=O3 Pitch E3
+mode=cc
+cc=68
+max=127
+default=64
+signed=1
+[slot.90]
+group=Osc3
+label=O3 Wdth L2
+mode=cc
+cc=71
+max=127
+default=64
+signed=1
+[slot.91]
+group=Mix
+label=O1 Mix E2
+mode=cc
+cc=36
+max=127
+default=64
+[slot.92]
+group=Mix
+label=O2 Mix E2
+mode=cc
+cc=37
+max=127
+default=64
+[slot.93]
+group=Mix
+label=O3 Mix E2
+mode=cc
+cc=38
+max=127
+default=64
+[slot.94]
+group=Mix
+label=Noise E2
+mode=cc
+cc=39
+max=127
+default=64
+[slot.95]
+group=VCF
+label=Freq LFO2
+mode=cc
+cc=35
+max=127
+default=64
+signed=1
+[slot.96]
+group=VCF
+label=Freq Env3
+mode=cc
+cc=59
+max=127
+default=64
+signed=1
+[slot.97]
+group=VCF
+label=Freq LFO1
+mode=cc
+cc=60
+max=127
+default=64
+signed=1
+[slot.98]
+group=VCF
+label=Res Env2
+mode=cc
+cc=72
+max=127
+default=64
+signed=1
+[slot.99]
+group=VCF
+label=Res LFO1
+mode=cc
+cc=73
+max=127
+default=64
+[slot.100]
+group=VCF
+label=Res Env3
+mode=cc
+cc=85
+max=127
+default=64
+[slot.101]
+group=VCF
+label=Res LFO2
+mode=cc
+cc=86
+max=127
+default=64
+[slot.102]
+group=LFO1
+label=LFO1 Spd E3
+mode=cc
+cc=80
+max=127
+default=64
+[slot.103]
+group=LFO2
+label=LFO2 Spd E3
+mode=cc
+cc=81
+max=127
+default=64
+[slot.104]
+group=FX
+label=Dist ModWhl
+mode=cc
+cc=58
+max=127
+default=64
+[slot.105]
+group=FX
+label=Rev ModWhl
+mode=cc
+cc=84
+max=127
+default=64
+[slot.106]
+group=FX
+label=Chor ModWhl
+mode=cc
+cc=94
+max=127
+default=64
+[slot.107]
+group=FX
+label=Rev HF Damp
+mode=cc
+cc=96
+max=127
+default=0
+[slot.108]
+group=FX
+label=Rev Type
+mode=cc
+cc=100
+max=127
+default=0
+[slot.109]
+group=FX
+label=Dly HF Damp
+mode=cc
+cc=103
+max=127
+default=0
+[slot.110]
+group=FX
+label=Dly ModWhl
+mode=cc
+cc=119
+max=127
+default=64
+[slot.111]
+group=Perf
+label=Breath Ctrl
+mode=cc
+cc=2
+max=127
+default=0
+[slot.112]
+group=Perf
+label=Sustain/Arp
+type=toggle
+mode=cc
+cc=64
+max=127
+default=0
+[slot.113]
+group=Perf
+label=Arp Latch
+type=toggle
+mode=cc
+cc=65
+max=127
+default=0
+[slot.114]
+group=Perf
+label=Master Vol
+mode=cc
+cc=97
+max=127
+default=127
+
+
+; --- ModMtx (NRPN MSB=0, LSB=0..59) ---
+[slot.115]
+group=ModMtx
+label=M1 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=0
+max=13
+options=Direct|ModWhl|AftTch|Breath|Veloc|Note|LFO1+|LFO1+-|LFO2+|LFO2+-|Env1|Env2|Env3|WhlEv2
+[slot.116]
+group=ModMtx
+label=M1 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=1
+max=19
+options=O1Ptch|O2Ptch|O3Ptch|AllPch|O1PW|O2PW|O3PW|O1Sync|O2Sync|O3Sync|O1Soft|O2Soft|O3Soft|O1Lvl|O2Lvl|O3Lvl|NseLvl|FltFrq|FltRes|OutLvl
+[slot.117]
+group=ModMtx
+label=M1 Dpth
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=2
+max=127
+default=64
+signed=1
+[slot.118]
+group=ModMtx
+label=M2 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=3
+max=13
+options_from=115
+[slot.119]
+group=ModMtx
+label=M2 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=4
+max=19
+options_from=116
+[slot.120]
+group=ModMtx
+label=M2 Dpth
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=5
+max=127
+default=64
+signed=1
+[slot.121]
+group=ModMtx
+label=M3 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=6
+max=13
+options_from=115
+[slot.122]
+group=ModMtx
+label=M3 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=7
+max=19
+options_from=116
+[slot.123]
+group=ModMtx
+label=M3 Dpth
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=8
+max=127
+default=64
+signed=1
+[slot.124]
+group=ModMtx
+label=M4 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=9
+max=13
+options_from=115
+[slot.125]
+group=ModMtx
+label=M4 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=10
+max=19
+options_from=116
+[slot.126]
+group=ModMtx
+label=M4 Dpth
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=11
+max=127
+default=64
+signed=1
+[slot.127]
+group=ModMtx
+label=M5 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=12
+max=13
+options_from=115
+[slot.128]
+group=ModMtx
+label=M5 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=13
+max=19
+options_from=116
+[slot.129]
+group=ModMtx
+label=M5 Dpth
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=14
+max=127
+default=64
+signed=1
+[slot.130]
+group=ModMtx
+label=M6 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=15
+max=13
+options_from=115
+[slot.131]
+group=ModMtx
+label=M6 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=16
+max=19
+options_from=116
+[slot.132]
+group=ModMtx
+label=M6 Dpth
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=17
+max=127
+default=64
+signed=1
+[slot.133]
+group=ModMtx
+label=M7 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=18
+max=13
+options_from=115
+[slot.134]
+group=ModMtx
+label=M7 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=19
+max=19
+options_from=116
+[slot.135]
+group=ModMtx
+label=M7 Dpth
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=20
+max=127
+default=64
+signed=1
+[slot.136]
+group=ModMtx
+label=M8 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=21
+max=13
+options_from=115
+[slot.137]
+group=ModMtx
+label=M8 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=22
+max=19
+options_from=116
+[slot.138]
+group=ModMtx
+label=M8 Dpth
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=23
+max=127
+default=64
+signed=1
+[slot.139]
+group=ModMtx
+label=M9 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=24
+max=13
+options_from=115
+[slot.140]
+group=ModMtx
+label=M9 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=25
+max=19
+options_from=116
+[slot.141]
+group=ModMtx
+label=M9 Dpth
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=26
+max=127
+default=64
+signed=1
+[slot.142]
+group=ModMtx
+label=M10 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=27
+max=13
+options_from=115
+[slot.143]
+group=ModMtx
+label=M10 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=28
+max=19
+options_from=116
+[slot.144]
+group=ModMtx
+label=M10 Dpth
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=29
+max=127
+default=64
+signed=1
+[slot.145]
+group=ModMtx
+label=M11 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=30
+max=13
+options_from=115
+[slot.146]
+group=ModMtx
+label=M11 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=31
+max=19
+options_from=116
+[slot.147]
+group=ModMtx
+label=M11 Dpth
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=32
+max=127
+default=64
+signed=1
+[slot.148]
+group=ModMtx
+label=M12 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=33
+max=13
+options_from=115
+[slot.149]
+group=ModMtx
+label=M12 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=34
+max=19
+options_from=116
+[slot.150]
+group=ModMtx
+label=M12 Dpth
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=35
+max=127
+default=64
+signed=1
+[slot.151]
+group=ModMtx
+label=M13 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=36
+max=13
+options_from=115
+[slot.152]
+group=ModMtx
+label=M13 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=37
+max=19
+options_from=116
+[slot.153]
+group=ModMtx
+label=M13 Dpth
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=38
+max=127
+default=64
+signed=1
+[slot.154]
+group=ModMtx
+label=M14 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=39
+max=13
+options_from=115
+[slot.155]
+group=ModMtx
+label=M14 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=40
+max=19
+options_from=116
+[slot.156]
+group=ModMtx
+label=M14 Dpth
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=41
+max=127
+default=64
+signed=1
+[slot.157]
+group=ModMtx
+label=M15 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=42
+max=13
+options_from=115
+[slot.158]
+group=ModMtx
+label=M15 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=43
+max=19
+options_from=116
+[slot.159]
+group=ModMtx
+label=M15 Dpth
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=44
+max=127
+default=64
+signed=1
+[slot.160]
+group=ModMtx
+label=M16 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=45
+max=13
+options_from=115
+[slot.161]
+group=ModMtx
+label=M16 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=46
+max=19
+options_from=116
+[slot.162]
+group=ModMtx
+label=M16 Dpth
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=47
+max=127
+default=64
+signed=1
+[slot.163]
+group=ModMtx
+label=M17 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=48
+max=13
+options_from=115
+[slot.164]
+group=ModMtx
+label=M17 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=49
+max=19
+options_from=116
+[slot.165]
+group=ModMtx
+label=M17 Dpth
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=50
+max=127
+default=64
+signed=1
+[slot.166]
+group=ModMtx
+label=M18 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=51
+max=13
+options_from=115
+[slot.167]
+group=ModMtx
+label=M18 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=52
+max=19
+options_from=116
+[slot.168]
+group=ModMtx
+label=M18 Dpth
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=53
+max=127
+default=64
+signed=1
+[slot.169]
+group=ModMtx
+label=M19 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=54
+max=13
+options_from=115
+[slot.170]
+group=ModMtx
+label=M19 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=55
+max=19
+options_from=116
+[slot.171]
+group=ModMtx
+label=M19 Dpth
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=56
+max=127
+default=64
+signed=1
+[slot.172]
+group=ModMtx
+label=M20 Src
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=57
+max=13
+options_from=115
+[slot.173]
+group=ModMtx
+label=M20 Dst
+type=enum
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=58
+max=19
+options_from=116
+[slot.174]
+group=ModMtx
+label=M20 Dpth
+mode=nrpn
+nrpn_msb=0
+nrpn_lsb=59
+max=127
+default=64
+signed=1
