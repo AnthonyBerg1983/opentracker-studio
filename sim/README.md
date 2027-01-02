@@ -42,6 +42,13 @@ The workspace is autosaved to the SD folder when the window closes. Symlinks
 inside that folder are refused and omitted from file listings, so card paths
 cannot follow them into other host directories.
 
+MIDI template presets and supported native SysEx banks can be browsed from
+the simulator's Instrument Parameters page using the same controls as the
+device. Page 2 defaults to presets for assigned templates; bank candidates are
+classified by file size and validated on opening. Open banks are snapshots;
+reopen them after changing a bank file.
+See `docs/midi_cc_sysex_templates.md` for the supported formats.
+
 ## Front panel and key map
 
 The window shows the 800x480 screen (upright; the device's 180° `REG_ROTATE`

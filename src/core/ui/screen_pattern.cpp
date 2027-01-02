@@ -5,6 +5,7 @@
 #include <initializer_list>
 
 #include "app/app.h"
+#include "app/midi_cc_template.h"
 #include "app/project_fields.h"
 #include "app/render.h"
 #include "ui/fx_text.h"
@@ -306,14 +307,34 @@ bool PatternScreen::fxMacroName(uint8_t type, char* out, int cap) const {
     const Track& tr = app_.pattern().tracks[t];
     const Step& st = tr.steps[clampi(step, 0, kStepCount - 1)];
     uint8_t in = st.instrument;
-    if (isMidiInstrument(in)) return false;
-    if (st.note < 0 && !isSynthInstrument(in)) {
+    if (st.note < 0 && !isSynthInstrument(in) && !isMidiInstrument(in)) {
         in = 0xFF;
         for (int i = clampi(step, 0, kStepCount - 1) - 1; i >= 0; --i)
             if (tr.steps[i].note >= 0) {
                 in = tr.steps[i].instrument;
                 break;
             }
+    }
+    if (isMidiInstrument(in)) {
+        const uint8_t ch = uint8_t(in - kFirstMidiInstrument);
+        if (!gCcTemplate.valid || gCcTemplate.ownerChannel != ch) return false;
+        const MidiInstrument midi = app_.project.midiInstrument(ch);
+        const uint8_t raw = midi.cc[k];
+        if (raw == kTemplateProgramSlot) {
+            std::snprintf(out, size_t(cap), "Program");
+            return true;
+        }
+        if (isTemplateMacroSlot(raw)) {
+            const char* label = ccMacroLabel(gCcTemplate, uint8_t(raw - kTemplateMacroBase));
+            if (!label || !label[0]) return false;
+            std::snprintf(out, size_t(cap), "%s", label);
+            return true;
+        }
+        const int slot = ccFieldSlot(gCcTemplate, raw, uint8_t(k));
+        const char* label = slot >= 0 ? ccSlotLabel(gCcTemplate, uint8_t(slot)) : nullptr;
+        if (!label || !label[0]) return false;
+        std::snprintf(out, size_t(cap), "%s", label);
+        return true;
     }
     const int s = synthSlotOf(in);
     if (s < 0) return false;

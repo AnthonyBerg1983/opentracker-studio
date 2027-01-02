@@ -2,6 +2,8 @@
 ; Path: Patches/MIDI/roland_ju06.ccmap
 ; All 35 parameters use native mode=cc
 ; Tile order (first-seen): DCO, VCF, VCA, ENV, LFO, FX, Perf.
+; JU-06 MIDI implementation chart: https://static.roland.com/assets/media/pdf/JU-06_MIDI_Imple_eng03_W.pdf
+; The chart lists System Exclusive as neither transmitted nor recognized.
 
 [synth]
 name=RolandJU06

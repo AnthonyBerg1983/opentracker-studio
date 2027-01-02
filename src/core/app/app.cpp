@@ -18,6 +18,14 @@ namespace ot {
 namespace {
 constexpr uint32_t kAutosaveMs = 10000;   // OpenTracker: workspace autosave period
 constexpr uint32_t kConfigSaveMs = 5000;  // spec 05 §1.7 settings write-back
+struct MidiSysExCapture {
+    uint8_t bytes[256];
+    uint16_t len;
+    bool active;
+    bool overflow;
+};
+// App itself is internal SRAM; keep the two packet buffers in external SDRAM.
+OT_SDRAM_BSS MidiSysExCapture gMidiSysExCapture[2];
 
 }  // namespace
 
@@ -43,6 +51,12 @@ App::App() : bank(engine.bank()), ui(*this) {}
 #endif
 
 bool App::init(const HalRefs& hal, const AppMemory& mem) {
+    configureCcBankCache(*this, nullptr);
+    for (MidiSysExCapture& capture : gMidiSysExCapture) {
+        capture.len = 0;
+        capture.active = false;
+        capture.overflow = false;
+    }
 #if defined(OT_TARGET_DEVICE) && OT_TARGET_DEVICE
     // The SDRAM members (app.h OT_APP_SDRAM_MEMBER): constructed now, after
     // otAppMain() zeroed `.sdram_bss`.
@@ -548,7 +562,42 @@ void App::midiByte(MidiPortId port, uint8_t b) {
         seq.midiRealtimeIn(port, b);
         return;
     }
-    MidiIn& m = midiIn_[port == MidiPortId::kDin ? 0 : 1];
+    const uint8_t portIdx = port == MidiPortId::kDin ? 0 : 1;
+    MidiIn& m = midiIn_[portIdx];
+    MidiSysExCapture& sysex = gMidiSysExCapture[portIdx];
+    if (b == 0xF0) {
+        m.status = 0;
+        m.count = 0;
+        sysex.bytes[0] = 0xF0;
+        sysex.len = 1;
+        sysex.active = true;
+        sysex.overflow = false;
+        return;
+    }
+    if (sysex.active) {
+        if (b == 0xF7) {
+            if (!sysex.overflow && sysex.len < sizeof(sysex.bytes)) {
+                sysex.bytes[sysex.len++] = 0xF7;
+                if (midicc::portAccepted(cfg.ccIn, port == MidiPortId::kUsb))
+                    handleSysEx(portIdx, sysex.bytes, sysex.len);
+            }
+            sysex.len = 0;
+            sysex.active = false;
+            sysex.overflow = false;
+            return;
+        }
+        if (b & 0x80) {
+            sysex.len = 0;
+            sysex.active = false;
+            sysex.overflow = false;
+        } else {
+            if (!sysex.overflow && sysex.len < sizeof(sysex.bytes) - 1)
+                sysex.bytes[sysex.len++] = b;
+            else
+                sysex.overflow = true;
+            return;
+        }
+    }
     if (b & 0x80) {
         m.status = b >= 0xF0 ? 0 : b;
         m.count = 0;
@@ -564,7 +613,23 @@ void App::midiByte(MidiPortId port, uint8_t b) {
     if (type == 0xB0) {
         if (midicc::portAccepted(cfg.ccIn, port == MidiPortId::kUsb) &&
             midicc::channelAccepted(cfg.ccInChannel, m.status & 15))
-            handleControlChange(m.data[0], m.data[1]);
+            handleControlChange(portIdx, uint8_t(m.status & 15), m.data[0], m.data[1]);
+        return;
+    }
+    // Program Change: update the local readout without echoing it to MIDI out.
+    if (type == 0xC0) {
+        if (midicc::portAccepted(cfg.ccIn, port == MidiPortId::kUsb) &&
+            midicc::channelAccepted(cfg.ccInChannel, m.status & 15)) {
+            const uint8_t ch = uint8_t(m.status & 15);
+            const uint8_t program = uint8_t(m.data[0] & 0x7F);
+            if (gCcTemplate.valid && gCcTemplate.ownerChannel == ch) invalidateCcRecall();
+            if (midiChProgram_[ch] != program) {
+                midiChProgram_[ch] = program;
+                if (ui.active() == kModInstrument) ui.dirty();
+            }
+            if (gCcTemplate.valid && gCcTemplate.ownerChannel == ch && gCcTemplate.flags.autoDumpOnPc)
+                requestCcDump();
+        }
         return;
     }
     // Notes in: config "Notes in" port mask (1 USB, 2 DIN) and channel.
@@ -572,6 +637,17 @@ void App::midiByte(MidiPortId port, uint8_t b) {
     if (!(cfg.notesIn & mask)) return;
     if (cfg.notesInChannel && (m.status & 15) != cfg.notesInChannel - 1) return;
     handleMidiMessage(m.status, m.data[0], m.data[1]);
+}
+
+void App::handleSysEx(uint8_t portIdx, const uint8_t* data, size_t len) {
+    if (portIdx >= 2 ||
+        !midicc::portAccepted(cfg.ccIn, portIdx == 1) ||
+        !gCcTemplate.valid)
+        return;
+    if (applyCcSysExRx(gCcTemplate, data, len)) {
+        invalidateCcRecall();
+        if (ui.active() == kModInstrument) ui.dirty();
+    }
 }
 
 bool App::patternInSong(int num) const {
@@ -665,14 +741,90 @@ uint8_t App::ccTargetInstrument() const {
     return ccMapInstrument < kSampleInstrumentCount ? ccMapInstrument : 0;
 }
 
-void App::handleControlChange(uint8_t cc, uint8_t value) {
+void App::handleControlChange(uint8_t portIdx, uint8_t ch, uint8_t cc, uint8_t value) {
     cc &= 127;
     value &= 127;
-    // (1) Performance, only while its screen is active (spec 12 §B.1-§B.3).
+    if (gCcTemplate.valid && gCcTemplate.ownerChannel == ch) invalidateCcRecall();
+    // Keep the Performance screen's established mappings even when a loaded
+    // synth template happens to assign the same CC number.
     if (ui.active() == kModPerformance && perfCc) {
         if (midicc::isPerfTrackCc(cc)) perfCc->perfTrackPatternCc(uint8_t(cc - 41), value);
         else if (midicc::isPerfSlotCc(cc)) perfCc->perfSlotCc(uint8_t(cc - 51), value);
     }
+
+    // Template-owned parameters take precedence over Tracker CC mappings, so
+    // a synth's CC 7/74/etc. cannot also alter master or sample parameters.
+    if (gCcTemplate.valid && portIdx < 2 && ch < 16) {
+        NrpnRxState& rx = midiIn_[portIdx].nrpn[ch];
+        int syncSlot = -1;
+        int32_t rawValue = 0;
+        bool is14BitMessage = false;
+
+        switch (cc) {
+            case 99:
+                rx.nrpnMsb = value;
+                rx.isRpn = false;
+                rx.active = !(rx.nrpnMsb == 0x7F && rx.nrpnLsb == 0x7F);
+                break;
+            case 98:
+                rx.nrpnLsb = value;
+                rx.isRpn = false;
+                rx.active = !(rx.nrpnMsb == 0x7F && rx.nrpnLsb == 0x7F);
+                break;
+            case 101:
+                rx.rpnMsb = value;
+                rx.isRpn = true;
+                rx.active = !(rx.rpnMsb == 0x7F && rx.rpnLsb == 0x7F);
+                break;
+            case 100:
+                rx.rpnLsb = value;
+                rx.isRpn = true;
+                rx.active = !(rx.rpnMsb == 0x7F && rx.rpnLsb == 0x7F);
+                break;
+            case 6:
+                if (rx.active) {
+                    rx.dataMsb = value;
+                    const uint8_t msb = rx.isRpn ? rx.rpnMsb : rx.nrpnMsb;
+                    const uint8_t lsb = rx.isRpn ? rx.rpnLsb : rx.nrpnLsb;
+                    syncSlot = findCcSlotByNrpn(gCcTemplate, ch, rx.isRpn, msb, lsb);
+                    if (syncSlot >= 0) {
+                        const CcSlot& slot = gCcTemplate.slots[syncSlot];
+                        rawValue = slot.nrpn14Bit ? (int32_t(value) << 7) : int32_t(value);
+                    }
+                }
+                break;
+            case 38:
+                if (rx.active) {
+                    const uint8_t msb = rx.isRpn ? rx.rpnMsb : rx.nrpnMsb;
+                    const uint8_t lsb = rx.isRpn ? rx.rpnLsb : rx.nrpnLsb;
+                    syncSlot = findCcSlotByNrpn(gCcTemplate, ch, rx.isRpn, msb, lsb);
+                    if (syncSlot >= 0 && gCcTemplate.slots[syncSlot].nrpn14Bit) {
+                        rawValue = (int32_t(rx.dataMsb) << 7) | int32_t(value);
+                        is14BitMessage = true;
+                    } else {
+                        syncSlot = -1;
+                    }
+                }
+                break;
+            default:
+                syncSlot = findCcSlotByCc(gCcTemplate, ch, cc);
+                if (syncSlot >= 0) rawValue = int32_t(value);
+                break;
+        }
+
+        if (syncSlot >= 0 && syncSlot < kCcTemplateMaxSlots) {
+            const CcSlot& slot = gCcTemplate.slots[syncSlot];
+            if (!is14BitMessage || slot.nrpn14Bit) {
+                const uint8_t uiValue = unscaleCcSlotValue(slot, rawValue);
+                if (gCcTemplate.values[syncSlot] != uiValue) {
+                    gCcTemplate.values[syncSlot] = uiValue;
+                    if (ui.active() == kModInstrument) ui.dirty();
+                }
+            }
+            return;
+        }
+    }
+
     // (2) Master levels on any screen, playing or not (§B.4).
     if (const uint32_t off = midicc::masterOffset(cc)) {
         const uint8_t lv = midicc::masterLevel(value);
@@ -704,6 +856,7 @@ void App::handleControlChange(uint8_t cc, uint8_t value) {
             if (ui.active() == kModPlayback) ui.dirty();
         }
     }
+
 }
 
 // ---------------------------------------------------------------------------

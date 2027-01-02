@@ -514,6 +514,7 @@ public:
     std::vector<std::vector<uint8_t>> transactions;
     std::deque<uint8_t> in;
     size_t sentUsb = 0, sentDin = 0;   // bytes sent per port
+    bool rejectTransactions = false;
     uint8_t txPriorityGlobal = 0;
     uint32_t txPriorityChannels = 0;
     int txPriorityCalls = 0;
@@ -529,6 +530,7 @@ public:
     }
     bool sendTransaction(ot::MidiPortId p, const uint8_t* d, uint32_t n,
                          ot::MidiTxPolicy) override {
+        if (rejectTransactions) return false;
         if (d && n) transactions.emplace_back(d, d + n);
         return send(p, d, n);
     }
@@ -605,6 +607,7 @@ struct Harness {
     std::vector<uint8_t> extMeta;
     ot::Pattern clip;
     std::vector<uint8_t> nums, scratch;
+    std::unique_ptr<ot::audio::StemBlock> exportStems;
     std::unique_ptr<ot::App> app;
     static std::string fwRequested;
     // Line input: when lineGen is set it fills each 128-frame block
@@ -628,6 +631,7 @@ struct Harness {
         fundo.resize(10);
         nums.resize(64);
         scratch.resize(0x10000);
+        exportStems.reset(new ot::audio::StemBlock);
         app.reset(new ot::App());
         ot::HalRefs h;
         h.display = &disp;
@@ -676,7 +680,9 @@ struct Harness {
         m.clipboard = &clip;
         m.scratch = scratch.data();
         m.scratchBytes = uint32_t(scratch.size());
+        m.exportStems = exportStems.get();
         app->init(h, m);
+        ot::configureCcBankCache(*app, reinterpret_cast<uint8_t*>(exportStems.get()));
         // RAM_DL guard (Ui::render, docs/VERIFY_1.9.5.md §6): a frame that
         // did not fit the FT81x display list is a hard failure in every host
         // test (the device would have faulted); budget audits that expect it

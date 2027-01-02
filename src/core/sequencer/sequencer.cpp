@@ -1914,25 +1914,50 @@ void Sequencer::sendCcFx(int t, uint8_t letter, uint8_t value, const NoteRec& re
     const uint8_t v = value > 127 ? 127 : value;
     // A template owned by exactly this channel replaces the CC numbers with
     // its slots; the main loop hides it (valid = false) while it is replaced.
-    const int slot = (gCcTemplate.valid && gCcTemplate.ownerChannel == ch) ? ccFieldSlot(gCcTemplate, cc, field) : -1;
-    if (slot >= 0) {
-        if (!rendering_ && sink_ && (settings_.midiOut & 3)) {
-            const uint8_t mask = uint8_t(settings_.midiOut & 3);
-            uint8_t tx[48] = {};
-            static_assert(sizeof(tx) >= sizeof(CcSlot::msg),
-                          "CC slot transaction buffer must fit a complete SysEx slot");
+    const bool hasOwnerTmpl = gCcTemplate.valid && gCcTemplate.ownerChannel == ch;
+    if (hasOwnerTmpl && isTemplateMacroSlot(cc)) {
+        const uint8_t macroIdx = uint8_t(cc - kTemplateMacroBase);
+        if (!rendering_ && gCcTemplate.macros[macroIdx].valid) {
+            const uint8_t oldValue = gCcTemplate.macroValues[macroIdx];
+            uint8_t tx[80] = {};
             uint8_t txLen = 0;
             bool overflow = false;
-            emitCcSlot(gCcTemplate, uint8_t(slot), ch, v, [&](const uint8_t* data, uint8_t len) {
+            emitCcMacro(gCcTemplate, macroIdx, ch, v, [&](const uint8_t* data, uint8_t len) {
                 if (len > sizeof(tx) - txLen) { overflow = true; return; }
                 for (uint8_t i = 0; i < len; ++i) tx[txLen++] = data[i];
             });
-            if (!overflow && txLen) sink_->midiSendTransaction(mask, tx, txLen);
+            if (!overflow && txLen && sink_ && (settings_.midiOut & 3))
+                sink_->midiSendTransaction(uint8_t(settings_.midiOut & 3), tx, txLen);
+            if (oldValue != v) markCcTemplateUiDirty();
+        }
+        return;
+    }
+
+    const int slot = hasOwnerTmpl ? ccFieldSlot(gCcTemplate, cc, field) : -1;
+    if (slot >= 0) {
+        if (!rendering_) {
+            const bool changed = gCcTemplate.values[slot] != v;
+            gCcTemplate.values[slot] = v;
+            if (sink_ && (settings_.midiOut & 3)) {
+                const uint8_t mask = uint8_t(settings_.midiOut & 3);
+                uint8_t tx[48] = {};
+                static_assert(sizeof(tx) >= sizeof(CcSlot::msg),
+                              "CC slot transaction buffer must fit a complete SysEx slot");
+                uint8_t txLen = 0;
+                bool overflow = false;
+                emitCcSlot(gCcTemplate, uint8_t(slot), ch, v, [&](const uint8_t* data, uint8_t len) {
+                    if (len > sizeof(tx) - txLen) { overflow = true; return; }
+                    for (uint8_t i = 0; i < len; ++i) tx[txLen++] = data[i];
+                });
+                if (!overflow && txLen) sink_->midiSendTransaction(mask, tx, txLen);
+            }
+            if (changed) markCcTemplateUiDirty();
         }
     } else if (cc <= 127) {
         sendMidi(uint8_t(0xB0 | ch), cc, v, 3);
     } else if (cc == 0x80 || (gCcTemplate.valid && gCcTemplate.ownerChannel == ch && cc == kTemplateProgramSlot)) {
         sendMidi(uint8_t(0xC0 | ch), v, 0, 2);  // Program Change (I)
+        if (hasOwnerTmpl) markCcTemplateUiDirty();
     } else if (cc == 0x81) {
         sendMidi(uint8_t(0xD0 | ch), v, 0, 2);  // Channel Pressure (I)
     } else if (cc == 0x82 && rec.note >= 0) {

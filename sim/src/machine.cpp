@@ -39,6 +39,7 @@ bool Machine::start(const MachineOptions& o, bool headless) {
     fileUndo.reset(new ot::Pattern[10]);
     clipboard.reset(new ot::Pattern[1]);
     scratch.assign(64 * 1024, 0);
+    exportStems.reset(new ot::audio::StemBlock);
     perfPatterns.reset(new ot::PerfPatternMemory);
     if (!o.eepromPath.empty()) {
         nvstore.open(o.eepromPath);
@@ -103,11 +104,13 @@ bool Machine::start(const MachineOptions& o, bool headless) {
     m.scratch = scratch.data();
     m.scratchBytes = uint32_t(scratch.size());
     m.perfPatterns = perfPatterns.get();
+    m.exportStems = exportStems.get();
     app.reset(new ot::App());
     if (!app->init(h, m)) {
         std::fprintf(stderr, "App::init failed\n");
         return false;
     }
+    ot::configureCcBankCache(*app, reinterpret_cast<uint8_t*>(exportStems.get()));
     // The Ui RAM_DL guard runs here too (the frame is cut as on the
     // device); report it like the device's diag log does.
     app->ui.platform.dlOverflow = [](const char* screen, uint32_t words, uint32_t dropped, bool low) {

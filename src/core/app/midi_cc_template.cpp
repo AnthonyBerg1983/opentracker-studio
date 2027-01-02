@@ -126,17 +126,20 @@ bool parseHexByte(const char* tok, uint8_t* out) {
     return true;
 }
 
-// Tokenize the msg string into slot->msg[], recording token positions for
-// buildCcMessage(). Every token is exactly one byte of the message, so the
-// recorded indices are positions in the transmitted bytes too. A message that
-// does not fit is dropped (msgLen = 0): a SysEx cut short would lose its F7.
-void parseMsgTokens(const char* val, CcSlot* slot) {
-    uint8_t msg[kMaxMsg] = {};
+// Parse literal bytes and ch/id/cs/vv placeholders into a bounded SysEx
+// pattern. Every token is one wire byte, so recorded indices address `out`.
+bool parseSysExPattern(const char* val, uint8_t* out, size_t cap, uint8_t* outLen,
+                       uint8_t* chIdx, uint8_t* idIdx, uint8_t* vvIdx,
+                       uint8_t* vvIdx2, uint8_t* csIdx, bool tolerateUnknown = false) {
+    if (!val || !out || !outLen || cap > 0xFF) return false;
+    std::memset(out, 0, cap);
+    *outLen = 0;
+    if (chIdx) *chIdx = kNone;
+    if (idIdx) *idIdx = kNone;
+    if (vvIdx) *vvIdx = kNone;
+    if (vvIdx2) *vvIdx2 = kNone;
+    if (csIdx) *csIdx = kNone;
     size_t msgLen = 0;
-    bool overflow = false;
-
-    slot->chIndex = slot->idIndex = slot->vvIndex = slot->vvIndex2 = slot->csIndex = kNone;
-
     const char* p = val;
     while (*p) {
         while (*p == ' ' || *p == '\t') ++p;
@@ -147,34 +150,47 @@ void parseMsgTokens(const char* val, CcSlot* slot) {
         size_t tokLen = size_t(p - tokStart);
 
         char tok[kMaxTok];
-        if (tokLen >= sizeof(tok)) tokLen = sizeof(tok) - 1;
+        if (tokLen >= sizeof(tok)) {
+            if (!tolerateUnknown) return false;
+            tokLen = sizeof(tok) - 1;
+        }
         std::memcpy(tok, tokStart, tokLen);
         tok[tokLen] = 0;
 
         uint8_t b = 0;
         switch (nameIndex("ch\0id\0cs\0vv\0", tok)) {
-            case 0: slot->chIndex = uint8_t(msgLen); break;
-            case 1: slot->idIndex = uint8_t(msgLen); break;
-            case 2: slot->csIndex = uint8_t(msgLen); break;
+            case 0:
+                if (!chIdx || *chIdx != kNone) return false;
+                *chIdx = uint8_t(msgLen);
+                break;
+            case 1:
+                if (!idIdx || *idIdx != kNone) return false;
+                *idIdx = uint8_t(msgLen);
+                break;
+            case 2:
+                if (!csIdx || *csIdx != kNone) return false;
+                *csIdx = uint8_t(msgLen);
+                break;
             case 3:
-                if (slot->vvIndex == kNone) slot->vvIndex = uint8_t(msgLen);
-                else if (slot->vvIndex2 == kNone) slot->vvIndex2 = uint8_t(msgLen);
-                else continue;   // a third value byte is dropped
+                if (!vvIdx) return false;
+                if (*vvIdx == kNone) *vvIdx = uint8_t(msgLen);
+                else if (vvIdx2 && *vvIdx2 == kNone) *vvIdx2 = uint8_t(msgLen);
+                else if (tolerateUnknown) continue;
+                else return false;
                 break;
             default:
-                if (!parseHexByte(tok, &b)) continue;   // unknown token: dropped (keeps the parser robust)
+                if (!parseHexByte(tok, &b)) {
+                    if (tolerateUnknown) continue;
+                    return false;
+                }
                 break;
         }
-        if (msgLen >= kMaxMsg) {
-            overflow = true;
-            break;
-        }
-        msg[msgLen++] = b;
+        if (msgLen >= cap) return false;
+        out[msgLen++] = b;
     }
 
-    if (overflow) msgLen = 0;
-    std::memcpy(slot->msg, msg, kMaxMsg);
-    slot->msgLen = uint8_t(msgLen);
+    *outLen = uint8_t(msgLen);
+    return true;
 }
 
 // Intern a group= string into the template's group table, returning its
@@ -205,18 +221,20 @@ uint8_t internGroupName(CcTemplate& tmpl, const char* raw) {
 
 // Roland checksum over msg[start..end], skipping the checksum byte itself.
 enum SynthKey : uint8_t {
-    kSynthName, kSynthChannelBase, kSynthDeviceId,
+    kSynthName, kSynthChannelBase, kSynthDeviceId, kSynthDumpReq, kSynthDumpChecksum,
+    kSynthDumpHeader, kSynthDumpLen, kSynthAutoDump, kSynthBankFormat,
 };
-constexpr char kSynthKeys[] = "name\0channel_base\0device_id\0";
+constexpr char kSynthKeys[] =
+    "name\0channel_base\0device_id\0dump_req\0dump_checksum\0dump_header\0dump_len\0auto_dump\0bank_format\0";
 // Keys with a special parser first, then the keys that are plain clamped
 // integers (kSlotInts, same order).
 constexpr char kSlotKeys[] =
     "label\0group\0type\0options\0options_more\0mode\0checksum\0encoding\0msg\0skip_recall\0signed\0options_from\0"
-    "cc\0min\0max\0cs_start\0cs_end\0default\0nrpn_msb\0nrpn_lsb\0nrpn_14bit\0channel\0";
+    "rx_msg\0rx_encoding\0cc\0min\0max\0cs_start\0cs_end\0default\0nrpn_msb\0nrpn_lsb\0nrpn_14bit\0channel\0rx_offset\0";
 
 enum SlotKey : uint8_t {
     kSlotLabel, kSlotGroup, kSlotType, kSlotOptions, kSlotOptionsMore, kSlotMode, kSlotChecksum, kSlotEncoding,
-    kSlotMsg, kSlotSkipRecall, kSlotSigned, kSlotOptionsFrom, kSlotFirstInt,
+    kSlotMsg, kSlotSkipRecall, kSlotSigned, kSlotOptionsFrom, kSlotRxMsg, kSlotRxEncoding, kSlotFirstInt,
 };
 
 struct IntField {
@@ -235,6 +253,7 @@ constexpr IntField kSlotInts[] = {
     {uint8_t(offsetof(CcSlot, nrpnLsb)), 0, 127},
     {uint8_t(offsetof(CcSlot, nrpn14Bit)), 0, 1},
     {uint8_t(offsetof(CcSlot, channel)), 0, 16},
+    {uint8_t(offsetof(CcSlot, rxOffset)), -1, 4096, true},
 };
 
 void setBit(uint8_t& flags, uint8_t bit, bool on) {
@@ -246,11 +265,37 @@ void applySynthKey(CcTemplate& out, const char* key, const char* val) {
         case kSynthName: copyStr(out.name, sizeof(out.name), val); break;
         case kSynthChannelBase: out.channelBase = uint8_t(parseInt(val, 0, 127) & 1); break;
         case kSynthDeviceId: out.deviceId = int8_t(parseInt(val, -1, 127)); break;
+        case kSynthDumpReq:
+            if (!parseSysExPattern(val, out.dumpReq, sizeof(out.dumpReq), &out.dumpReqLen,
+                                   &out.dumpReqChIndex, &out.dumpReqIdIndex, nullptr, nullptr,
+                                   &out.dumpReqCsIndex) ||
+                out.dumpReqLen < 2 || out.dumpReq[0] != 0xF0 ||
+                out.dumpReq[out.dumpReqLen - 1] != 0xF7)
+                out.dumpReqLen = 0;
+            break;
+        case kSynthDumpChecksum:
+            out.dumpReqChecksum = CcChecksum(nameIndex(kChecksums, val) + 1);
+            break;
+        case kSynthDumpHeader: {
+            uint8_t ch = kNone, id = kNone, vv = kNone, vv2 = kNone, cs = kNone;
+            parseSysExPattern(val, out.dumpHeader, sizeof(out.dumpHeader), &out.dumpHeaderLen,
+                              &ch, &id, &vv, &vv2, &cs);
+            if (out.dumpHeaderLen == 0 || out.dumpHeader[0] != 0xF0 ||
+                ch != kNone || id != kNone || vv != kNone || vv2 != kNone || cs != kNone)
+                out.dumpHeaderLen = 0;
+            break;
+        }
+        case kSynthDumpLen: out.dumpLen = uint16_t(parseInt(val, 0, 65535)); break;
+        case kSynthAutoDump: out.flags.autoDumpOnPc = parseInt(val, 0, 1) != 0; break;
+        case kSynthBankFormat:
+            out.flags.bankFormat = uint8_t(eqAsciiCI(val, "alpha_juno_bld") ? CcBankFormat::AlphaJunoBld :
+                                           eqAsciiCI(val, "dx7_vmem") ? CcBankFormat::Dx7Vmem : CcBankFormat::None);
+            break;
         default: break;
     }
 }
 
-void applySlotKey(CcTemplate& out, CcSlot& s, const char* key, const char* val) {
+bool applySlotKey(CcTemplate& out, CcSlot& s, const char* key, const char* val) {
     const int k = nameIndex(kSlotKeys, key);
     if (k >= kSlotFirstInt) {
         const IntField& f = kSlotInts[k - kSlotFirstInt];
@@ -262,7 +307,7 @@ void applySlotKey(CcTemplate& out, CcSlot& s, const char* key, const char* val) 
         } else {
             reinterpret_cast<uint8_t*>(&s)[f.offset] = uint8_t(v);
         }
-        return;
+        return true;
     }
     switch (k) {
         case kSlotLabel: copyStr(s.label, sizeof(s.label), val); break;
@@ -285,7 +330,7 @@ void applySlotKey(CcTemplate& out, CcSlot& s, const char* key, const char* val) 
                         s.optionCount = 1;
                         for (size_t i = 0; i < slen && s.optionCount < kCcSlotMaxOptions; ++i)
                             if (out.optionPool[p + i] == 124) ++s.optionCount;
-                        return;
+                        return true;
                     }
                     p += slen + 1;
                 }
@@ -311,7 +356,40 @@ void applySlotKey(CcTemplate& out, CcSlot& s, const char* key, const char* val) 
         case kSlotMode: s.mode = CcSlotMode(nameIndex(kModes, val) + 1); break;
         case kSlotChecksum: s.checksum = CcChecksum(nameIndex(kChecksums, val) + 1); break;
         case kSlotEncoding: s.encoding = CcEncoding(nameIndex(kEncodings, val)); break;
-        case kSlotMsg: parseMsgTokens(val, &s); break;
+        case kSlotMsg:
+            parseSysExPattern(val, s.msg, sizeof(s.msg), &s.msgLen, &s.chIndex, &s.idIndex,
+                              &s.vvIndex, &s.vvIndex2, &s.csIndex, true);
+            break;
+        case kSlotRxMsg: {
+            uint8_t pattern[20] = {};
+            uint8_t patternLen = 0, ch = kNone, id = kNone, cs = kNone, vv = kNone, vv2 = kNone;
+            if (!parseSysExPattern(val, pattern, sizeof(pattern), &patternLen, &ch, &id, &vv,
+                                   &vv2, &cs) ||
+                patternLen < 2 || pattern[0] != 0xF0 || pattern[patternLen - 1] != 0xF7)
+                return false;
+            size_t offset = out.rxMsgPoolUsed;
+            if (s.rxMsgOffset != 0xFFFF &&
+                size_t(s.rxMsgOffset) + s.rxMsgLen == out.rxMsgPoolUsed) {
+                offset = s.rxMsgOffset;
+                out.rxMsgPoolUsed = uint16_t(offset);
+            }
+            if (offset + patternLen > sizeof(out.rxMsgPool)) {
+                return false;
+            }
+            std::memcpy(out.rxMsgPool + offset, pattern, patternLen);
+            out.rxMsgPoolUsed = uint16_t(offset + patternLen);
+            s.rxMsgOffset = uint16_t(offset);
+            s.rxMsgLen = patternLen;
+            s.rxChIndex = ch;
+            s.rxIdIndex = id;
+            s.rxCsIndex = cs;
+            s.rxVvIndex = vv;
+            s.rxVvIndex2 = vv2;
+            break;
+        }
+        case kSlotRxEncoding:
+            s.rxEncoding = CcEncoding(nameIndex(kEncodings, val));
+            break;
         case kSlotSkipRecall: setBit(s.flags, 0x01, parseInt(val, 0, 1) != 0); break;   // bit 0: skip bulk preset recall
         case kSlotSigned: setBit(s.flags, 0x02, parseInt(val, 0, 1) != 0); break;        // bit 1: signed bipolar display
         case kSlotOptionsFrom: {
@@ -324,6 +402,7 @@ void applySlotKey(CcTemplate& out, CcSlot& s, const char* key, const char* val) 
         }
         default: break;
     }
+    return true;
 }
 
 // "v12" -> 12 (0..kCcTemplateMaxSlots-1); false for any other key.
@@ -334,6 +413,91 @@ bool presetSlotKey(const char* key, int* slot) {
     if (*end != 0 || v >= kCcTemplateMaxSlots) return false;
     *slot = int(v);
     return true;
+}
+
+// "m0" -> 0 (0..kCcTemplateMaxMacros-1); false for any other key.
+bool presetMacroKey(const char* key, int* macro) {
+    if (key[0] != 'm' || key[1] < '0' || key[1] > '9') return false;
+    const char* end = nullptr;
+    const long v = parseDecimal(key + 1, &end);
+    if (*end != 0 || v < 0 || v >= kCcTemplateMaxMacros) return false;
+    *macro = int(v);
+    return true;
+}
+
+enum MacroPresetField : uint8_t { kMacroPresetName, kMacroPresetBipolar, kMacroPresetTarget };
+
+bool macroPresetDefKey(const char* key, int* macro, MacroPresetField* field, int* target) {
+    if (key[0] != 'm' || key[1] < '0' || key[1] > '9' || key[2] != '_') return false;
+    const int idx = key[1] - '0';
+    if (idx >= kCcTemplateMaxMacros) return false;
+    const char* suffix = key + 3;
+    if (std::strcmp(suffix, "name") == 0) {
+        *field = kMacroPresetName;
+    } else if (std::strcmp(suffix, "bi") == 0) {
+        *field = kMacroPresetBipolar;
+    } else if (suffix[0] == 't' && suffix[1] >= '0' && suffix[1] < '0' + kCcMacroMaxTargets &&
+               suffix[2] == 0) {
+        *field = kMacroPresetTarget;
+        *target = suffix[1] - '0';
+    } else {
+        return false;
+    }
+    *macro = idx;
+    return true;
+}
+
+void skipHorizontalSpace(const char*& p) {
+    while (*p == ' ' || *p == '\t') ++p;
+}
+
+// Parse "slot:amount" or legacy "slot:min..max" into a target.
+void parseMacroTarget(const char* val, CcMacroTarget& out) {
+    out = CcMacroTarget{};
+    const char* end = nullptr;
+    const long slot = parseDecimal(val, &end);
+    if (end == val || slot < 0 || slot >= kCcTemplateMaxSlots) return;
+    skipHorizontalSpace(end);
+
+    int32_t amount = 100;
+    if (*end != 0) {
+        if (*end != ':') return;
+        const char* value = end + 1;
+        const long first = parseDecimal(value, &end);
+        if (end == value) return;
+        skipHorizontalSpace(end);
+        if (end[0] == '.' && end[1] == '.') {
+            const char* high = end + 2;
+            const long last = parseDecimal(high, &end);
+            if (end == high) return;
+            skipHorizontalSpace(end);
+            if (*end != 0) return;
+            const int32_t span = int32_t(last - first);
+            amount = (span * 100 + (span >= 0 ? 63 : -63)) / 127;
+        } else {
+            if (*end != 0) return;
+            amount = first;
+        }
+    }
+
+    out.slot = uint8_t(slot);
+    out.amount = int8_t(amount < -100 ? -100 : (amount > 100 ? 100 : amount));
+}
+
+void applyMacroKey(CcMacro& m, const char* key, const char* val) {
+    if (std::strcmp(key, "label") == 0) {
+        copyStr(m.label, sizeof(m.label), val);
+    } else if (std::strcmp(key, "default") == 0) {
+        m.defaultVal = uint8_t(parseInt(val, 0, 127));
+    } else if (std::strcmp(key, "bipolar") == 0) {
+        m.bipolar = parseInt(val, 0, 1) != 0;
+    } else if (std::strncmp(key, "target", 6) == 0 && key[6] >= '0' &&
+               key[6] < '0' + kCcMacroMaxTargets && key[7] == 0) {
+        CcMacroTarget target;
+        parseMacroTarget(val, target);
+        if (target.slot != 0xFF)
+            m.targets[key[6] - '0'] = target;
+    }
 }
 
 // 6 KB template in .sdram_bss on the device (stack headroom, core/sdram_bss.h).
@@ -407,6 +571,20 @@ void resetCcTemplate(CcTemplate& t) {
     t.groupCount = 0;
     std::memset(t.optionPool, 0, sizeof(t.optionPool));
     t.optionPoolUsed = 0;
+    std::memset(t.rxMsgPool, 0, sizeof(t.rxMsgPool));
+    t.rxMsgPoolUsed = 0;
+    for (CcMacro& m : t.macros) m = CcMacro{};
+    t.macroCount = 0;
+    t.macroConfigMask = 0;
+    std::memset(t.macroValues, 0, sizeof(t.macroValues));
+    std::memset(t.dumpReq, 0, sizeof(t.dumpReq));
+    t.dumpReqLen = 0;
+    t.dumpReqChIndex = t.dumpReqIdIndex = t.dumpReqCsIndex = kNone;
+    t.dumpReqChecksum = CcChecksum::kNone;
+    std::memset(t.dumpHeader, 0, sizeof(t.dumpHeader));
+    t.dumpHeaderLen = 0;
+    t.dumpLen = 0;
+    t.flags = {};
     fence();
 }
 
@@ -416,12 +594,31 @@ int32_t scaleCcSlotValue(const CcSlot& slot, uint8_t uiValue) {
     return int32_t(slot.min) + (int32_t(uiValue) * span + rounded) / 127;
 }
 
+uint8_t unscaleCcSlotValue(const CcSlot& slot, int32_t rawMidiVal) {
+    const int32_t span = int32_t(slot.max) - int32_t(slot.min);
+    if (span == 0) return 0;
+    const int32_t num = (rawMidiVal - int32_t(slot.min)) * 127;
+    const int32_t absHalf = (span > 0 ? span : -span) / 2;
+    const int32_t ui = (num >= 0 ? (num + absHalf) : (num - absHalf)) / span;
+    if (ui <= 0) return 0;
+    if (ui >= 127) return 127;
+    return uint8_t(ui);
+}
+
 bool parseCcTemplate(const char* text, size_t len, CcTemplate& out) {
     resetCcTemplate(out);
+    out.macroCount = kCcTemplateMaxMacros;
+    for (int i = 0; i < kCcTemplateMaxMacros; ++i) {
+        CcMacro& macro = out.macros[i];
+        macro.valid = true;
+        size_t n = appendStr(macro.label, sizeof(macro.label), 0, "Macro ");
+        appendUInt(macro.label, sizeof(macro.label), n, unsigned(i + 1));
+    }
 
     const char* p = text;
     const char* end = text + len;
     CcSlot* curSlot = nullptr;
+    CcMacro* curMacro = nullptr;
     bool inSynth = false;
     char line[kMaxLine];
 
@@ -434,11 +631,13 @@ bool parseCcTemplate(const char* text, size_t len, CcTemplate& out) {
             if (std::strcmp(section, "synth") == 0) {
                 inSynth = true;
                 curSlot = nullptr;
+                curMacro = nullptr;
             } else {
                 // Keys of an unusable section header must not leak into the
                 // previous slot.
                 inSynth = false;
                 curSlot = nullptr;
+                curMacro = nullptr;
                 if (std::strncmp(section, "slot.", 5) == 0) {
                     const char* num = section + 5;
                     if (*num < '0' || *num > '9') continue;
@@ -448,6 +647,14 @@ bool parseCcTemplate(const char* text, size_t len, CcTemplate& out) {
                     *curSlot = CcSlot{};
                     curSlot->valid = true;
                     if (uint8_t(slotNum + 1) > out.slotCount) out.slotCount = uint8_t(slotNum + 1);
+                } else if (std::strncmp(section, "macro.", 6) == 0) {
+                    const char* num = section + 6;
+                    if (*num < '0' || *num > '9') continue;
+                    const char* numEnd = nullptr;
+                    const long macroNum = parseDecimal(num, &numEnd);
+                    if (*numEnd != 0 || macroNum < 0 || macroNum >= kCcTemplateMaxMacros) continue;
+                    curMacro = &out.macros[macroNum];
+                    out.macroConfigMask |= uint8_t(1u << macroNum);
                 }
             }
             continue;
@@ -456,7 +663,11 @@ bool parseCcTemplate(const char* text, size_t len, CcTemplate& out) {
         char *key, *val;
         if (!splitKeyValue(s, &key, &val)) continue;
         if (inSynth) applySynthKey(out, key, val);
-        else if (curSlot) applySlotKey(out, *curSlot, key, val);
+        else if (curSlot && !applySlotKey(out, *curSlot, key, val)) {
+            resetCcTemplate(out);
+            return false;
+        }
+        else if (curMacro) applyMacroKey(*curMacro, key, val);
     }
 
     if (out.slotCount == 0) {
@@ -470,16 +681,17 @@ bool parseCcTemplate(const char* text, size_t len, CcTemplate& out) {
         const bool is14Bit =
             ((s.mode == CcSlotMode::Nrpn || s.mode == CcSlotMode::Rpn) && s.nrpn14Bit);
         bool isSysex = s.mode == CcSlotMode::SysEx;
-        if (is14Bit) {
-            // 14-bit parameter (NRPN/RPN with nrpn_14bit): two data bytes, range 0..16383.
+        const bool rxHasValue = s.rxMsgLen != 0 || s.rxOffset >= 0;
+        const bool rx14Bit = rxHasValue && s.rxEncoding == CcEncoding::Bit14;
+        const bool rxNibble = rxHasValue &&
+                              (s.rxEncoding == CcEncoding::NibLoHi || s.rxEncoding == CcEncoding::NibHiLo);
+        if (is14Bit || rx14Bit || (isSysex && s.encoding == CcEncoding::Bit14)) {
+            // 14-bit parameter data uses the full 0..16383 range.
             if (s.min < 0) s.min = 0; else if (s.min > 16383) s.min = 16383;
             if (s.max < 0) s.max = 0; else if (s.max > 16383) s.max = 16383;
-        } else if (isSysex && s.encoding == CcEncoding::Bit14) {
-            // SysEx with 14bit encoding: two data bytes, range 0..16383.
-            if (s.min < 0) s.min = 0; else if (s.min > 16383) s.min = 16383;
-            if (s.max < 0) s.max = 0; else if (s.max > 16383) s.max = 16383;
-        } else if (isSysex && (s.encoding == CcEncoding::NibLoHi || s.encoding == CcEncoding::NibHiLo)) {
-            // SysEx with split-nibble encoding: two 4-bit nibbles, full 8-bit 0x00..0xFF split into two 4-bit nibbles 0x00..0x0F.
+        } else if (rxNibble ||
+                   (isSysex && (s.encoding == CcEncoding::NibLoHi || s.encoding == CcEncoding::NibHiLo))) {
+            // Split nibbles encode an 8-bit value in 0..255.
             if (s.min < 0) s.min = 0; else if (s.min > 255) s.min = 255;
             if (s.max < 0) s.max = 0; else if (s.max > 255) s.max = 255;
         } else {
@@ -501,6 +713,22 @@ bool parseCcTemplate(const char* text, size_t len, CcTemplate& out) {
         }
         s.type = uint8_t(ccSlotControlType(out, uint8_t(i)));
         out.values[i] = s.defaultVal;
+    }
+    for (int i = 0; i < kCcTemplateMaxMacros; ++i) {
+        CcMacro& macro = out.macros[i];
+        if (!macro.valid) continue;
+        if (!macro.label[0]) {
+            size_t n = appendStr(macro.label, sizeof(macro.label), 0, "Macro ");
+            appendUInt(macro.label, sizeof(macro.label), n, unsigned(i + 1));
+        }
+        CcMacroTarget targets[kCcMacroMaxTargets];
+        std::memcpy(targets, macro.targets, sizeof(targets));
+        for (CcMacroTarget& target : macro.targets) target = CcMacroTarget{};
+        for (const CcMacroTarget& target : targets) {
+            if (target.slot < out.slotCount && out.slots[target.slot].valid)
+                setCcMacroTarget(macro, ccMacroTargetCount(macro), target.slot, target.amount);
+        }
+        out.macroValues[i] = macro.bipolar ? 64 : macro.defaultVal;
     }
 
     fence();
@@ -577,6 +805,163 @@ uint8_t ccChecksum(const uint8_t* msg, int start, int end, int skip, CcChecksum 
     }
 }
 
+uint8_t buildCcDumpRequest(const CcTemplate& tmpl, uint8_t channel, uint8_t* out, uint8_t cap) {
+    if (!tmpl.valid || !out || tmpl.dumpReqLen == 0 || tmpl.dumpReqLen > sizeof(tmpl.dumpReq) ||
+        cap < tmpl.dumpReqLen || channel >= 16)
+        return 0;
+    std::memcpy(out, tmpl.dumpReq, tmpl.dumpReqLen);
+    if (tmpl.dumpReqChIndex < tmpl.dumpReqLen)
+        out[tmpl.dumpReqChIndex] = uint8_t((channel + tmpl.channelBase) & 0x7F);
+    if (tmpl.dumpReqIdIndex < tmpl.dumpReqLen)
+        out[tmpl.dumpReqIdIndex] = tmpl.deviceId >= 0 ? uint8_t(tmpl.deviceId & 0x7F) : 0;
+    if (tmpl.dumpReqCsIndex < tmpl.dumpReqLen && tmpl.dumpReqChecksum != CcChecksum::kNone) {
+        const int start = out[0] == 0xF0 ? 1 : 0;
+        const int end = tmpl.dumpReqLen > 1 && out[tmpl.dumpReqLen - 1] == 0xF7
+                            ? int(tmpl.dumpReqLen) - 2
+                            : int(tmpl.dumpReqLen) - 1;
+        out[tmpl.dumpReqCsIndex] = ccChecksum(out, start, end, tmpl.dumpReqCsIndex, tmpl.dumpReqChecksum);
+    }
+    return tmpl.dumpReqLen;
+}
+
+namespace {
+
+bool validSysExPacket(const uint8_t* data, size_t len) {
+    if (!data || len < 2 || data[0] != 0xF0 || data[len - 1] != 0xF7) return false;
+    for (size_t i = 1; i + 1 < len; ++i)
+        if (data[i] & 0x80) return false;
+    return true;
+}
+
+bool decodeCcEncoding(CcEncoding encoding, const uint8_t* data, size_t dataEnd,
+                      size_t offset, int32_t* raw) {
+    if (!data || !raw || offset >= dataEnd) return false;
+    const uint8_t first = data[offset];
+    if (first & 0x80) return false;
+    switch (encoding) {
+        case CcEncoding::Bit7:
+            *raw = first;
+            return true;
+        case CcEncoding::Bit14:
+        case CcEncoding::NibLoHi:
+        case CcEncoding::NibHiLo: {
+            if (offset + 1 >= dataEnd) return false;
+            const uint8_t second = data[offset + 1];
+            if (second & 0x80) return false;
+            if (encoding == CcEncoding::Bit14)
+                *raw = (int32_t(first) << 7) | second;
+            else if (first > 0x0F || second > 0x0F)
+                return false;
+            else if (encoding == CcEncoding::NibLoHi)
+                *raw = first | (int32_t(second) << 4);
+            else
+                *raw = (int32_t(first) << 4) | second;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool matchesSingleSysEx(const CcTemplate& tmpl, const CcSlot& slot,
+                        const uint8_t* data, size_t len, uint8_t* value, bool ignoreChannel) {
+    const bool usesRx = slot.rxMsgOffset != 0xFFFF && slot.rxMsgLen != 0;
+    if (usesRx && size_t(slot.rxMsgOffset) + slot.rxMsgLen > sizeof(tmpl.rxMsgPool)) return false;
+    const uint8_t* pattern = usesRx ? tmpl.rxMsgPool + slot.rxMsgOffset : slot.msg;
+    const uint8_t patternLen = usesRx ? slot.rxMsgLen : slot.msgLen;
+    const uint8_t chIdx = usesRx ? slot.rxChIndex : slot.chIndex;
+    const uint8_t idIdx = usesRx ? slot.rxIdIndex : slot.idIndex;
+    const uint8_t vvIdx = usesRx ? slot.rxVvIndex : slot.vvIndex;
+    const uint8_t vvIdx2 = usesRx ? slot.rxVvIndex2 : slot.vvIndex2;
+    const uint8_t csIdx = usesRx ? slot.rxCsIndex : slot.csIndex;
+    const CcEncoding encoding = usesRx ? slot.rxEncoding : slot.encoding;
+    if ((!usesRx && slot.mode != CcSlotMode::SysEx) || patternLen < 2 ||
+        pattern[0] != 0xF0 || pattern[patternLen - 1] != 0xF7 || patternLen != len ||
+        vvIdx >= patternLen)
+        return false;
+
+    uint8_t channel = tmpl.ownerChannel < 16 ? tmpl.ownerChannel : 0;
+    if (slot.channel) channel = uint8_t(slot.channel - 1);
+    if (!ignoreChannel && chIdx < patternLen && data[chIdx] != uint8_t((channel + tmpl.channelBase) & 0x7F))
+        return false;
+    if (idIdx < patternLen &&
+        data[idIdx] != (tmpl.deviceId >= 0 ? uint8_t(tmpl.deviceId & 0x7F) : 0))
+        return false;
+
+    for (uint8_t i = 0; i < patternLen; ++i) {
+        if (i == chIdx || i == idIdx || i == vvIdx || i == vvIdx2 || i == csIdx) continue;
+        if (pattern[i] != data[i]) return false;
+    }
+    if (!usesRx && csIdx < patternLen && slot.checksum != CcChecksum::kNone) {
+        const int start = slot.csStart >= 0 ? slot.csStart : 1;
+        const int end = slot.csEnd >= 0 ? slot.csEnd : int(len) - 2;
+        if (end < start || end >= int(len) || data[csIdx] != ccChecksum(data, start, end, csIdx, slot.checksum))
+            return false;
+    }
+
+    int32_t raw = 0;
+    if (encoding == CcEncoding::Bit7) {
+        raw = data[vvIdx];
+    } else {
+        if (vvIdx2 >= patternLen) return false;
+        const uint8_t first = data[vvIdx];
+        const uint8_t second = data[vvIdx2];
+        if (encoding == CcEncoding::Bit14) {
+            raw = (int32_t(first) << 7) | second;
+        } else {
+            if (first > 0x0F || second > 0x0F) return false;
+            raw = encoding == CcEncoding::NibLoHi
+                      ? int32_t(first) | (int32_t(second) << 4)
+                      : (int32_t(first) << 4) | second;
+        }
+    }
+    *value = unscaleCcSlotValue(slot, raw);
+    return true;
+}
+
+}  // namespace
+
+bool applyCcSysExRx(CcTemplate& tmpl, const uint8_t* data, size_t len,
+                    bool* matched, bool ignoreChannel) {
+    if (matched) *matched = false;
+    if (!tmpl.valid || !validSysExPacket(data, len)) return false;
+    bool changed = false;
+    bool isBulk = tmpl.dumpHeaderLen != 0 && len >= tmpl.dumpHeaderLen &&
+                  (tmpl.dumpLen == 0 || len == tmpl.dumpLen);
+    if (isBulk) {
+        for (uint8_t i = 0; i < tmpl.dumpHeaderLen; ++i)
+            if (data[i] != tmpl.dumpHeader[i]) { isBulk = false; break; }
+    }
+    if (isBulk) {
+        for (uint16_t i = 0; i < tmpl.slotCount; ++i) {
+            CcSlot& slot = tmpl.slots[i];
+            if (!slot.valid || slot.rxOffset < 0) continue;
+            int32_t raw = 0;
+            if (!decodeCcEncoding(slot.rxEncoding, data, len - 1, size_t(slot.rxOffset), &raw)) continue;
+            if (matched) *matched = true;
+            const uint8_t value = unscaleCcSlotValue(slot, raw);
+            if (tmpl.values[i] != value) {
+                tmpl.values[i] = value;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    for (uint16_t i = 0; i < tmpl.slotCount; ++i) {
+        CcSlot& slot = tmpl.slots[i];
+        if (!slot.valid) continue;
+        uint8_t value = 0;
+        if (matchesSingleSysEx(tmpl, slot, data, len, &value, ignoreChannel)) {
+            if (matched) *matched = true;
+            if (tmpl.values[i] != value) {
+                tmpl.values[i] = value;
+                changed = true;
+            }
+        }
+    }
+    return changed;
+}
+
 bool emitCcSlotPackets(const CcTemplate& t, uint8_t slot, uint8_t channel, uint8_t value, CcPacketFn send,
                        void* ctx) {
     if (!t.valid || slot >= t.slotCount) return false;
@@ -641,6 +1026,110 @@ bool emitCcSlotPackets(const CcTemplate& t, uint8_t slot, uint8_t channel, uint8
     if (len == 0) return false;
     send(ctx, buf, len);
     return true;
+}
+
+namespace {
+
+bool ccSlotOnChannel(const CcTemplate& tmpl, const CcSlot& slot, uint8_t channel) {
+    if (slot.channel == 0) return tmpl.ownerChannel == channel;
+    return slot.channel <= 16 && uint8_t(slot.channel - 1) == channel;
+}
+
+}  // namespace
+
+int findCcSlotByCc(const CcTemplate& tmpl, uint8_t ch, uint8_t cc) {
+    if (!tmpl.valid || ch > 15 || cc > 127) return -1;
+    for (int i = 0; i < int(tmpl.slotCount) && i < kCcTemplateMaxSlots; ++i) {
+        const CcSlot& slot = tmpl.slots[i];
+        if (slot.valid && slot.mode == CcSlotMode::Cc && slot.cc == cc && ccSlotOnChannel(tmpl, slot, ch))
+            return i;
+    }
+    return -1;
+}
+
+int findCcSlotByNrpn(const CcTemplate& tmpl, uint8_t ch, bool isRpn, uint8_t msb, uint8_t lsb) {
+    if (!tmpl.valid || ch > 15 || msb > 127 || lsb > 127) return -1;
+    const CcSlotMode mode = isRpn ? CcSlotMode::Rpn : CcSlotMode::Nrpn;
+    for (int i = 0; i < int(tmpl.slotCount) && i < kCcTemplateMaxSlots; ++i) {
+        const CcSlot& slot = tmpl.slots[i];
+        if (slot.valid && slot.mode == mode && slot.nrpnMsb == msb && slot.nrpnLsb == lsb &&
+            ccSlotOnChannel(tmpl, slot, ch))
+            return i;
+    }
+    return -1;
+}
+
+const char* ccMacroLabel(const CcTemplate& tmpl, uint8_t macroIdx) {
+    if (!tmpl.valid || macroIdx >= kCcTemplateMaxMacros || !tmpl.macros[macroIdx].valid) return nullptr;
+    return tmpl.macros[macroIdx].label[0] ? tmpl.macros[macroIdx].label : nullptr;
+}
+
+int ccMacroTargetCount(const CcMacro& macro) {
+    int count = 0;
+    for (int i = 0; i < kCcMacroMaxTargets; ++i) {
+        if (macro.targets[i].slot == 0xFF) break;
+        ++count;
+    }
+    return count;
+}
+
+int setCcMacroTarget(CcMacro& macro, int k, int slot, int8_t amount) {
+    int count = ccMacroTargetCount(macro);
+    if (k < 0) return -1;
+    amount = int8_t(amount < -100 ? -100 : (amount > 100 ? 100 : amount));
+    int at = k;
+    if (k >= count) {
+        if (slot < 0 || slot >= kCcTemplateMaxSlots || count >= kCcMacroMaxTargets) return -1;
+        at = count;
+        macro.targets[at].slot = uint8_t(slot);
+        macro.targets[at].amount = amount;
+        ++count;
+    } else {
+        if (macro.targets[k].slot == 0xFF) macro.targets[k].amount = amount;
+        macro.targets[k].slot = (slot >= 0 && slot < kCcTemplateMaxSlots) ? uint8_t(slot) : 0xFF;
+    }
+    int write = 0;
+    for (int i = 0; i < count; ++i) {
+        if (macro.targets[i].slot == 0xFF) {
+            if (i < at) --at;
+            continue;
+        }
+        macro.targets[write++] = macro.targets[i];
+    }
+    for (int i = write; i < kCcMacroMaxTargets; ++i) macro.targets[i] = CcMacroTarget{};
+    return slot >= 0 && slot < kCcTemplateMaxSlots ? at : -1;
+}
+
+uint8_t evalCcMacroTarget(const CcMacro& macro, const CcMacroTarget& target, uint8_t macroValue) {
+    const int32_t value = int32_t(macroValue & 0x7F);
+    const int32_t amount = target.amount < -100 ? -100 : (target.amount > 100 ? 100 : target.amount);
+    int32_t out = 0;
+    if (macro.bipolar) {
+        out = 64 + ((value - 64) * amount) / 100;
+    } else if (amount >= 0) {
+        out = (value * amount) / 100;
+    } else {
+        out = 127 + (value * amount) / 100;
+    }
+    if (out <= 0) return 0;
+    if (out >= 127) return 127;
+    return uint8_t(out);
+}
+
+bool emitCcMacroPackets(CcTemplate& t, uint8_t macroIdx, uint8_t channel, uint8_t value, CcPacketFn send,
+                        void* ctx) {
+    if (!t.valid || macroIdx >= kCcTemplateMaxMacros || !t.macros[macroIdx].valid) return false;
+    value &= 0x7F;
+    t.macroValues[macroIdx] = value;
+    bool any = false;
+    const CcMacro& macro = t.macros[macroIdx];
+    for (const CcMacroTarget& target : macro.targets) {
+        if (target.slot >= t.slotCount || !t.slots[target.slot].valid) continue;
+        const uint8_t targetValue = evalCcMacroTarget(macro, target, value);
+        t.values[target.slot] = targetValue;
+        if (emitCcSlotPackets(t, target.slot, channel, targetValue, send, ctx)) any = true;
+    }
+    return any;
 }
 
 const char* ccSlotLabel(const CcTemplate& tmpl, uint8_t slot) {
@@ -735,12 +1224,29 @@ bool parseCcPreset(const char* text, size_t len, CcPreset& out) {
         char *key, *val;
         if (!splitKeyValue(s, &key, &val)) continue;
 
-        int slot = 0;
+        int slot = 0, macro = 0, targetIdx = 0;
+        MacroPresetField macroField = kMacroPresetName;
         if (std::strcmp(key, "template") == 0) {
             copyStr(out.name, sizeof(out.name), val);   // stem validation is done by the caller
         } else if (presetSlotKey(key, &slot)) {
             out.values[slot] = uint8_t(parseInt(val, 0, 127));
             out.set(slot);
+        } else if (presetMacroKey(key, &slot)) {
+            out.macroValues[slot] = uint8_t(parseInt(val, 0, 127));
+            out.macroMask |= uint8_t(1u << slot);
+        } else if (macroPresetDefKey(key, &macro, &macroField, &targetIdx)) {
+            CcMacro& def = out.macroDefs[macro];
+            def.valid = true;
+            out.macroDefMask |= uint8_t(1u << macro);
+            if (macroField == kMacroPresetName) {
+                copyStr(def.label, sizeof(def.label), val);
+            } else if (macroField == kMacroPresetBipolar) {
+                def.bipolar = parseInt(val, 0, 1) != 0;
+            } else {
+                CcMacroTarget target;
+                parseMacroTarget(val, target);
+                if (target.slot != 0xFF) def.targets[targetIdx] = target;
+            }
         } else if (key[0] == 'c' && key[1] == 'c' && key[2] == '_' && key[3] >= 'a' && key[3] <= 'f' && key[4] == 0) {
             const int n = int(key[3] - 'a');
             out.ccField[n] = uint8_t(parseInt(val, 0, 255));
@@ -770,6 +1276,48 @@ size_t formatCcPreset(const CcTemplate& tmpl, const char* stem, const uint8_t* c
         }
         n = appendStr(out, cap, n, "\n");
     }
+    for (int i = 0; i < int(tmpl.macroCount) && i < kCcTemplateMaxMacros; ++i) {
+        const CcMacro& macro = tmpl.macros[i];
+        if (!macro.valid) continue;
+        n = appendStr(out, cap, n, "m");
+        n = appendUInt(out, cap, n, unsigned(i));
+        n = appendStr(out, cap, n, "=");
+        n = appendUInt(out, cap, n, unsigned(tmpl.macroValues[i]));
+        n = appendStr(out, cap, n, "\n");
+        char defaultLabel[12] = {};
+        size_t labelLen = appendStr(defaultLabel, sizeof(defaultLabel), 0, "Macro ");
+        appendUInt(defaultLabel, sizeof(defaultLabel), labelLen, unsigned(i + 1));
+        const bool hasDefinition =
+            (tmpl.macroConfigMask & uint8_t(1u << i)) != 0 ||
+            std::strcmp(macro.label, defaultLabel) != 0 || macro.bipolar || ccMacroTargetCount(macro) > 0;
+        if (!hasDefinition) continue;
+        n = appendStr(out, cap, n, "m");
+        n = appendUInt(out, cap, n, unsigned(i));
+        n = appendStr(out, cap, n, "_name=");
+        n = appendStr(out, cap, n, macro.label);
+        n = appendStr(out, cap, n, "\nm");
+        n = appendUInt(out, cap, n, unsigned(i));
+        n = appendStr(out, cap, n, "_bi=");
+        n = appendUInt(out, cap, n, macro.bipolar ? 1u : 0u);
+        n = appendStr(out, cap, n, "\n");
+        for (int k = 0; k < ccMacroTargetCount(macro); ++k) {
+            const CcMacroTarget& target = macro.targets[k];
+            n = appendStr(out, cap, n, "m");
+            n = appendUInt(out, cap, n, unsigned(i));
+            n = appendStr(out, cap, n, "_t");
+            n = appendUInt(out, cap, n, unsigned(k));
+            n = appendStr(out, cap, n, "=");
+            n = appendUInt(out, cap, n, unsigned(target.slot));
+            n = appendStr(out, cap, n, ":");
+            if (target.amount < 0) {
+                n = appendStr(out, cap, n, "-");
+                n = appendUInt(out, cap, n, unsigned(-int(target.amount)));
+            } else {
+                n = appendUInt(out, cap, n, unsigned(target.amount));
+            }
+            n = appendStr(out, cap, n, "\n");
+        }
+    }
     // Append cc_a..cc_f (0xFE = Program, 0xFF = unassigned) when present.
     if (ccFields) {
         char key[6] = {'c', 'c', '_', 'a', '=', 0};
@@ -796,6 +1344,18 @@ size_t formatCcPreset(const CcTemplate& tmpl, const char* stem, const uint8_t* c
 }
 
 CcTemplate& gCcTemplate = *reinterpret_cast<CcTemplate*>(gCcTemplateStorage);
+
+namespace {
+std::atomic<bool> gCcTemplateUiDirty{false};
+}  // namespace
+
+void markCcTemplateUiDirty() {
+    gCcTemplateUiDirty.store(true, std::memory_order_release);
+}
+
+bool consumeCcTemplateUiDirty() {
+    return gCcTemplateUiDirty.exchange(false, std::memory_order_acq_rel);
+}
 
 void constructCcTemplateStorage() {
     ::new (static_cast<void*>(gCcTemplateStorage)) CcTemplate{};

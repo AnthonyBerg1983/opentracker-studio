@@ -328,7 +328,7 @@ private:
     uint8_t midiParamRow_ = 0;  // highlighted row in Page 2's right-pane parameter list
     int midiListTop_ = 0;       // Page 2 right-pane list scroll offset
     int8_t lastUiMidiCh_ = -1;  // last MIDI channel whose UI state was synced
-    bool col0Presets_ = false;  // false = Col 0 lists .ccmap templates, true = Col 0 lists .ccpre presets
+    bool col0Presets_ = false;  // false = templates, true = .ccpre / .syx presets
 
     int templateCount_ = 0;
     int templateSel_ = 0;
@@ -341,14 +341,16 @@ private:
     void ensureMidiChannelUiSynced();
     // Load the highlighted Column 0 item (template or preset) via F2 or
     // jog-wheel Push. Shared by both entry points.
-    void loadSelectedCol0Item();
+    void loadSelectedCol0Item(bool forceRefresh = true);
 
-    // Preset (.ccpre) slots of the active template stem.
+    // Presets of the active template stem.
     // "INIT" is pinned at index 0; custom-named presets follow at 1..presetCount_-1.
     int presetCount_ = 1;
     int presetSel_ = 0;
     bool initPresetExists_ = false;
     void scanPresets();
+    void openCcBank();
+    void closeCcBank();
     bool presetSaved() const;
     // Page 2 navigation, shared by the buttons and the jog wheel.
     bool page2Button(uint8_t id, uint8_t state);
@@ -370,7 +372,8 @@ private:
     // `ext` files in `dir` go to out[i * stride ..] for i in [startIdx, maxCount).
     // Returns the new count; stems that do not fit `stride` are skipped.
     int scanStemList(const char* dir, const char* ext, char* out, size_t stride,
-                     int startIdx, int maxCount);
+                     int startIdx, int maxCount, bool unique = false,
+                     uint8_t* bankFlags = nullptr, bool classifyBanks = false);
 };
 
 // ---------------------------------------------------------------------------

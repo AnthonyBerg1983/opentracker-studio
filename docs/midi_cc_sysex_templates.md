@@ -11,6 +11,7 @@ OpenTracker side files and do not change the stock project file layout.
 ```text
 Patches/MIDI/<stem>.ccmap
 Patches/MIDI/<stem>/<preset>.ccpre
+Patches/MIDI/<stem>/<preset-or-bank>.syx
 ```
 
 The repository includes 25 `.ccmap` files and seven `INIT.ccpre` files.
@@ -40,9 +41,35 @@ page 1, CC A-F select template slots when a template is loaded. On page 2:
 | F7 | MIDI Panic: CC 120, 121 and 123 on all 16 channels |
 | F8 | Return to page 1 |
 
-Use the group tiles to select parameters and the encoder to adjust their
-values. An existing `INIT` preset may be loaded but cannot be overwritten
-using the UI.
+Page 2 opens the preset list when a template is assigned; F1 switches between
+presets and templates. Use the group tiles to select parameters and the encoder
+to adjust their values. Scrolling the preset list loads each selected preset; hold Shift while
+scrolling to select a save target without loading it. `INIT` cannot be
+overwritten: it loads the existing preset file, or the template defaults if no
+such file exists. Loading either form starts a paced recall to MIDI out.
+
+With a bank format configured, `.syx` files larger than 512 bytes appear as
+bracketed bank candidates; their format and contents are validated on opening.
+F2, encoder push or Right opens a bank and recalls its first patch. The footer
+shows the selected patch's position. Scroll to
+recall another patch, or hold Shift to highlight it silently. Select `Back`
+and press F2, encoder push, Left or Delete to return to the preset list.
+F1 returns to the template list. F4 Save As uses the selected patch name and
+keeps the bank open.
+Only parameters represented in the bank are recalled; `skip_recall` and
+channel overrides still apply. An open bank is a snapshot: reopen it to see
+external edits. The snapshot shares the WAV-export buffer and is invalidated
+before export.
+
+While stopped, compatible complete templates use one 44-byte Alpha Juno APR
+or 163-byte DX7 VCED message, after a short selection debounce. During playback
+or with incompatible slot settings, recall remains paced per parameter.
+Automatic scrolling sends changed parameters and any whose output state is
+unknown; explicit loads and INIT send a full refresh. Interrupted recalls
+also fall back to a full refresh.
+Already queued MIDI cannot be cancelled. A changed incoming parameter during
+the debounce interrupts bulk recall rather than echoing it; a rejected MIDI
+transaction also displays a notice. Hardware verification is still needed.
 
 For each CC A-F field, the sequencer first tries the stored slot number, then
 the field's own slot number, provided it has a label. If neither resolves,
@@ -60,6 +87,7 @@ keys are ignored. A file must define at least one valid slot section.
 | `name` | Display name, up to 31 characters |
 | `channel_base` | `0` or `1`, added to the channel byte substituted for `ch` in SysEx |
 | `device_id` | SysEx `id` byte, 0-127; absent defaults to 0 on the wire |
+| `bank_format` | Optional `alpha_juno_bld` or `dx7_vmem`; format-specific packet headers are checked automatically |
 
 ### `[slot.N]`
 

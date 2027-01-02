@@ -78,6 +78,7 @@ struct Machine {
     std::vector<uint8_t> extMeta;
     uint8_t undoNums[20] = {}, fileUndoNums[10] = {};
     std::vector<uint8_t> scratch;
+    std::unique_ptr<ot::audio::StemBlock> exportStems;
     std::unique_ptr<ot::PerfPatternMemory> perfPatterns;
     SimNvStore nvstore;   // config EEPROM stand-in (sim: "<sd>.eeprom" next to the SD folder)
     std::unique_ptr<ot::remote::DisplayTap> tap;   // --frames: the display recorder

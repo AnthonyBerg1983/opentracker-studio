@@ -8,6 +8,7 @@
 #include "ui_fakes.h"
 
 #include "model/fx.h"
+#include "app/midi_cc_template.h"
 #include "ui/screens.h"
 
 using namespace ot;
@@ -73,6 +74,38 @@ TEST(fx_list_keeps_midi_cc_on_a_sample_step) {
     CHECK(h.disp.lastHasText("a - MIDI CC A"));
     CHECK(h.disp.lastHasText("Sends the MIDI instrument's CC A"));
     closeList(h);
+}
+
+TEST(fx_list_names_template_assignments_on_a_midi_step) {
+    Harness h;
+    App& a = *h.app;
+    const char* ini = "[slot.0]\nlabel=Cutoff\nmode=cc\ncc=74\n";
+    CHECK(parseCcTemplate(ini, std::strlen(ini), gCcTemplate));
+    gCcTemplate.ownerChannel = 0;
+    std::snprintf(gCcTemplate.macros[0].label, sizeof(gCcTemplate.macros[0].label), "Cutoff M");
+    MidiInstrument midi = a.project.midiInstrument(0);
+    midi.cc[0] = kTemplateMacroBase;
+    a.project.setMidiInstrument(0, midi);
+
+    Step& step = a.pattern().tracks[0].steps[0];
+    step.note = 60;
+    step.instrument = uint8_t(kFirstMidiInstrument);
+    openOnCc(h, FxId::MidiCcA);
+    CHECK(h.disp.lastHasText("a - Cutoff M"));
+    closeList(h);
+
+    midi.cc[0] = 0;
+    a.project.setMidiInstrument(0, midi);
+    openOnCc(h, FxId::MidiCcA);
+    CHECK(h.disp.lastHasText("a - Cutoff"));
+    closeList(h);
+
+    midi.cc[0] = kTemplateProgramSlot;
+    a.project.setMidiInstrument(0, midi);
+    openOnCc(h, FxId::MidiCcA);
+    CHECK(h.disp.lastHasText("a - Program"));
+    closeList(h);
+    resetCcTemplate(gCcTemplate);
 }
 
 // Steps without a note follow the sequencer: the synth of the track's last

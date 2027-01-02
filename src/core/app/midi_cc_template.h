@@ -11,6 +11,11 @@
 //   name=AlphaJuno
 //   channel_base=0        ; 0 -> channel byte is ch (0..15), 1 -> ch+1 (1..16)
 //   device_id=0           ; optional unit/device ID byte (0x00..0x7F), -1 = absent
+//   dump_req=F0 41 id ch 11 cs F7
+//   dump_checksum=roland  ; optional dump-request checksum
+//   dump_header=F0 41 10 00
+//   dump_len=256          ; optional total reply length; 0 = header-only match
+//   auto_dump=1           ; request a dump after incoming Program Change
 //
 //   [slot.0]
 //   label=DCO Env         ; <= 10 chars, stored in char label[12]
@@ -31,6 +36,9 @@
 //   encoding=7bit         ; 7bit | 14bit | nib_lo_hi | nib_hi_lo (two `vv` bytes)
 //   signed=0              ; 0 | 1: bipolar display (raw - (min+max+1)/2) on range slots
 //   channel=0             ; 0 = inherit instrument channel, 1..16 = explicit 1-based MIDI channel
+//   rx_msg=F0 41 id ch 20 vv F7 ; optional incoming parameter pattern
+//   rx_encoding=7bit      ; encoding for rx_msg or rx_offset data
+//   rx_offset=12          ; byte offset for bulk-dump parameter data
 //
 // Byte tokens inside msg:
 //   ch   -> MIDI channel byte, (channel + channel_base) & 0x7F
@@ -65,9 +73,13 @@ namespace ot {
 
 constexpr int kCcTemplateMaxSlots = 192;  // max template slots (full FM synths fit in 192)
 constexpr uint8_t kTemplateProgramSlot = 0xFE;  // built-in Page 1 Program sentinel on template channels
+constexpr uint8_t kTemplateMacroBase = 0xF0;    // 0xF0..0xF6 = Macro 0..6 sentinels on template channels
+constexpr uint8_t kCcMacroMaxTargets = 4;       // simultaneous CC/NRPN/SysEx targets per macro
+constexpr uint8_t kCcTemplateMaxMacros = 7;     // max macros per template (stored in external SDRAM)
 constexpr size_t kCcStemCap = 18;         // template stem incl. NUL (per-channel assignment, 17 visible chars)
 // Shared pipe-separated options pool for enum slots (external SDRAM).
 constexpr size_t kCcOptionsPoolBytes = 1536;
+constexpr size_t kCcRxMsgPoolBytes = 1024;
 // Max options per slot (48 covers Ambika YAM's 43 waveforms + headroom).
 constexpr uint8_t kCcSlotMaxOptions = 48;
 
@@ -76,6 +88,8 @@ enum class CcSlotMode : uint8_t { Cc = 0, SysEx = 1, Nrpn = 2, Rpn = 3 };
 enum class CcChecksum : uint8_t { kNone = 0, kRoland = 1, kYamaha = 2, kWaldorf = 3, kXor = 4 };
 
 enum class CcEncoding : uint8_t { Bit7 = 0, Bit14 = 1, NibLoHi = 2, NibHiLo = 3 };
+
+enum class CcBankFormat : uint8_t { None = 0, AlphaJunoBld = 1, Dx7Vmem = 2 };
 
 // Control type of a slot. kUnset means "infer from min/max/options":
 //   min==0 && max==1 && no options -> Toggle
@@ -122,8 +136,30 @@ struct CcSlot {
     uint8_t vvIndex = 0xFF;       // position of the value byte in msg (0xFF = none)
     uint8_t vvIndex2 = 0xFF;      // position of a second value byte (14-bit / split-nibble)
     uint8_t csIndex = 0xFF;       // position of `cs` checksum placeholder (0xFF = none)
+    uint16_t rxMsgOffset = 0xFFFF;  // offset into CcTemplate::rxMsgPool; 0xFFFF = unset
+    uint8_t rxMsgLen = 0;         // 0 = use msg when mode == SysEx
+    uint8_t rxChIndex = 0xFF;
+    uint8_t rxIdIndex = 0xFF;
+    uint8_t rxCsIndex = 0xFF;
+    uint8_t rxVvIndex = 0xFF;
+    uint8_t rxVvIndex2 = 0xFF;
+    CcEncoding rxEncoding = CcEncoding::Bit7;
+    int16_t rxOffset = -1;        // byte offset in a bulk SysEx dump; -1 = none
     bool valid = false;           // true when this slot was defined in the file
     uint8_t channel = 0;          // 0 = inherit instrument channel, 1..16 = explicit 1-based channel
+};
+
+struct CcMacroTarget {
+    uint8_t slot = 0xFF;   // target slot index in CcTemplate::slots (0xFF = unused)
+    int8_t amount = 100;   // -100..+100 percent depth
+};
+
+struct CcMacro {
+    char label[12] = {};
+    CcMacroTarget targets[kCcMacroMaxTargets] = {};
+    uint8_t defaultVal = 0;
+    bool bipolar = false;
+    bool valid = false;
 };
 
 // One parsed template: synth header + up to kCcTemplateMaxSlots slots.
@@ -138,12 +174,39 @@ struct CcTemplate {
     // Shared pipe-separated options pool for enum slots (external SDRAM).
     char optionPool[kCcOptionsPoolBytes] = {};
     uint16_t optionPoolUsed = 0;  // next free byte in optionPool
+    uint8_t rxMsgPool[kCcRxMsgPoolBytes] = {};
+    uint16_t rxMsgPoolUsed = 0;
     // Dynamically interned group labels (first-seen order). groupCount is the
     // dense tile count; groupNames[0..groupCount-1] are the tile labels.
     char groupNames[kCcTemplateMaxGroups][kCcGroupNameCap] = {};
     uint8_t groupCount = 0;
+    CcMacro macros[kCcTemplateMaxMacros] = {};
+    uint8_t macroCount = 0;
+    uint8_t macroConfigMask = 0;  // configured in .ccmap or edited in a .ccpre
+    uint8_t macroValues[kCcTemplateMaxMacros] = {};
+    uint8_t dumpReq[24] = {};
+    uint8_t dumpReqLen = 0;
+    uint8_t dumpReqChIndex = 0xFF;
+    uint8_t dumpReqIdIndex = 0xFF;
+    uint8_t dumpReqCsIndex = 0xFF;
+    CcChecksum dumpReqChecksum = CcChecksum::kNone;
+    uint8_t dumpHeader[16] = {};
+    uint8_t dumpHeaderLen = 0;
+    uint16_t dumpLen = 0;
+    struct {
+        uint8_t autoDumpOnPc : 1;
+        uint8_t bankFormat : 2;
+    } flags = {};
     bool valid = false;           // true after a successful parse
 };
+
+int indexCcSysExBank(const CcTemplate& tmpl, const uint8_t* data, size_t len,
+                     char* names, size_t stride, int maxNames);
+size_t compactCcSysExBank(const CcTemplate& tmpl, const uint8_t* data, size_t len,
+                          uint8_t* out, size_t cap);
+bool applyCcSysExBankPatch(CcTemplate& tmpl, const uint8_t* data, size_t len, int patch);
+uint8_t buildCcBankBulkMessage(const CcTemplate& tmpl, const uint8_t* data, size_t len,
+                               int patch, uint8_t channel, uint8_t* out, size_t cap);
 
 // Case-insensitive ASCII helpers shared by the parsers, App and the UI.
 bool eqAsciiCI(const char* a, const char* b);
@@ -185,8 +248,12 @@ struct CcPreset {
     // carries `program`. Absent keys leave the instrument's existing state
     // untouched on load (backwards compatibility with older .ccpre files).
     uint8_t ccFieldMask = 0;
-    uint8_t ccField[6] = {};      // cc_a..cc_f slot indices (0..191, 0xFE Program, 0xFF unassigned)
+    uint8_t ccField[6] = {};      // cc_a..cc_f slot or macro sentinel, 0xFE Program, 0xFF unassigned
     uint8_t program = 0xFF;       // 0..127 program, 0xFF = Off/absent
+    uint8_t macroMask = 0;        // bit M set when the file carries m0..m6
+    uint8_t macroValues[kCcTemplateMaxMacros] = {};
+    CcMacro macroDefs[kCcTemplateMaxMacros] = {};
+    uint8_t macroDefMask = 0;     // bit M set when the file carries definition keys
     bool has(int slot) const {
         return slot >= 0 && slot < kCcTemplateMaxSlots && ((present[slot >> 3] >> (slot & 7)) & 1);
     }
@@ -201,8 +268,8 @@ bool parseCcPreset(const char* text, size_t len, CcPreset& out);
 
 // Format a CcTemplate's slot values into a .ccpre INI string.
 // `stem` is the template stem written as the `template=` field. `ccFields`
-// (6 entries: cc_a..cc_f, 0xFE = Program, 0xFF = unassigned) and `program`
-// (0..127, or 0xFF to omit) are appended when present. The output is
+// (6 entries: cc_a..cc_f, 0xF0..0xF6 = macros, 0xFE = Program, 0xFF = unassigned)
+// and `program` (0..127, or 0xFF to omit) are appended when present. The output is
 // NUL-terminated. Returns the number of bytes written (excluding NUL), or
 // 0 if `cap` is too small.
 size_t formatCcPreset(const CcTemplate& tmpl, const char* stem, const uint8_t* ccFields,
@@ -256,6 +323,53 @@ bool emitCcSlot(const CcTemplate& t, uint8_t slot, uint8_t channel, uint8_t valu
         [](void* ctx, const uint8_t* data, uint8_t len) { (*static_cast<Fn*>(ctx))(data, len); },
         const_cast<void*>(static_cast<const void*>(&send)));
 }
+
+// Inverse of scaleCcSlotValue(): map raw incoming MIDI value (0..127 or 0..16383)
+// back onto UI 0..127 space.
+uint8_t unscaleCcSlotValue(const CcSlot& slot, int32_t rawMidiVal);
+
+// Reverse lookup for bidirectional CC / NRPN / RPN RX sync. Returns matching
+// slot index (0..slotCount-1) on `ch` (0..15), or -1 when no slot matches.
+int findCcSlotByCc(const CcTemplate& tmpl, uint8_t ch, uint8_t cc);
+int findCcSlotByNrpn(const CcTemplate& tmpl, uint8_t ch, bool isRpn, uint8_t msb, uint8_t lsb);
+
+// Build the template's SysEx dump-request message. Returns zero when unset or
+// when the output buffer cannot hold the complete packet.
+uint8_t buildCcDumpRequest(const CcTemplate& tmpl, uint8_t channel, uint8_t* out, uint8_t cap);
+
+// Apply a received SysEx parameter message or bulk dump to matching slots.
+// Updates values in place without transmitting; true means at least one value changed.
+// `matched`, when supplied, reports whether any slot decoded, even if unchanged.
+// Preset imports may ignore a parameter message's channel for translation.
+bool applyCcSysExRx(CcTemplate& tmpl, const uint8_t* data, size_t len,
+                    bool* matched = nullptr, bool ignoreChannel = false);
+
+// Macro helpers (sentinel 0xF0..0xF6 -> macroIdx 0..6).
+constexpr bool isTemplateMacroSlot(uint8_t v) {
+    return v >= kTemplateMacroBase && v < uint8_t(kTemplateMacroBase + kCcTemplateMaxMacros);
+}
+const char* ccMacroLabel(const CcTemplate& tmpl, uint8_t macroIdx);
+int ccMacroTargetCount(const CcMacro& macro);
+int setCcMacroTarget(CcMacro& macro, int k, int slot, int8_t amount = 100);
+uint8_t evalCcMacroTarget(const CcMacro& macro, const CcMacroTarget& target, uint8_t macroValue);
+
+// Expand all valid targets of macro `macroIdx` (0..6) into wire packets,
+// updating `t.values[target.slot]` for each valid target.
+bool emitCcMacroPackets(CcTemplate& t, uint8_t macroIdx, uint8_t channel, uint8_t value,
+                        CcPacketFn send, void* ctx);
+
+template <class Send>
+bool emitCcMacro(CcTemplate& t, uint8_t macroIdx, uint8_t channel, uint8_t value, Send&& send) {
+    using Fn = std::remove_reference_t<Send>;
+    return emitCcMacroPackets(
+        t, macroIdx, channel, value,
+        [](void* ctx, const uint8_t* data, uint8_t len) { (*static_cast<Fn*>(ctx))(data, len); },
+        const_cast<void*>(static_cast<const void*>(&send)));
+}
+
+// Lock-free audio-to-UI notification when sequencer FX update live template values.
+void markCcTemplateUiDirty();
+bool consumeCcTemplateUiDirty();
 
 // The one template held in RAM for the currently edited MIDI instrument.
 // Defined in midi_cc_template.cpp; accessed by App and the UI.

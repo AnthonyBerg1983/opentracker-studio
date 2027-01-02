@@ -117,7 +117,7 @@ void ccItem(void*, int i, char* out, int cap) { midicc::ccValueName(i, out, cap)
 // Labelled template slots in slot order: the entries of Page 1's CC lists.
 
 struct SlotList {
-    uint8_t idx[kCcTemplateMaxSlots + 1] = {};
+    uint8_t idx[kCcTemplateMaxSlots + kCcTemplateMaxMacros + 1] = {};
     int n = 0;
     // Position of `slot` in the list, 0 when it is not listed.
     int posOf(uint8_t slot) const {
@@ -130,40 +130,120 @@ SlotList labelledSlots() {
     SlotList l;
     for (int i = 0; i < kCcTemplateMaxSlots; ++i)
         if (ccSlotLabel(gCcTemplate, uint8_t(i))) l.idx[l.n++] = uint8_t(i);
+    for (uint8_t m = 0; m < kCcTemplateMaxMacros; ++m)
+        if (ccMacroLabel(gCcTemplate, m)) l.idx[l.n++] = uint8_t(kTemplateMacroBase + m);
     l.idx[l.n++] = kTemplateProgramSlot;   // Program Change always last
     return l;
 }
 
-// The 16 fixed preset slots of a template (Patches/MIDI/<stem>/<name>.ccpre);
+// Presets of a template (Patches/MIDI/<stem>/<name>.ccpre or .syx);
 OT_SDRAM_BSS char templateNames_[kMaxTemplateList][kCcStemCap];
 OT_SDRAM_BSS char presetNames_[kMaxTemplateList][kCcStemCap];
+
+// [I] The template list is rescanned when leaving presets. In preset mode its
+// first eight bytes hold bank flags, or the whole array holds bank patch names.
+bool presetIsBank(int i) {
+    const auto* flags = reinterpret_cast<const uint8_t*>(templateNames_);
+    return i >= 0 && i < kMaxTemplateList && (flags[i / 8] & (1u << (i % 8)));
+}
+
+struct CcPresetList {
+    bool bank;
+};
+
+void ccPresetItem(void* ctx, int i, char* out, int cap) {
+    const CcPresetList& list = *static_cast<const CcPresetList*>(ctx);
+    if (list.bank) {
+        if (i == 0) std::snprintf(out, size_t(cap), "Back");
+        else std::snprintf(out, size_t(cap), "%s", templateNames_[i - 1]);
+    } else if (presetIsBank(i)) {
+        std::snprintf(out, size_t(cap), "[%s]", presetNames_[i]);
+    } else {
+        std::snprintf(out, size_t(cap), "%s", presetNames_[i]);
+    }
+}
+
+int page2GroupCount() {
+    const int count = int(gCcTemplate.groupCount) + kCcTemplateMaxMacros;
+    return count < 15 ? count : 15;
+}
+
+int macroIndexForGroup(uint8_t group) {
+    if (group < gCcTemplate.groupCount) return -1;
+    const int macro = int(group) - int(gCcTemplate.groupCount);
+    return macro < kCcTemplateMaxMacros && group < 15 ? macro : -1;
+}
+
+bool isMacroGroupTile(uint8_t group) {
+    return macroIndexForGroup(group) >= 0;
+}
 
 // Forward declaration: page2RowAt is defined below but called by page2RowCount.
 int page2RowAt(uint8_t group, int r, int* outCount = nullptr);
 
 // Number of rows in Page 2's right pane for the given group tile.
 int page2RowCount(uint8_t group) {
+    if (isMacroGroupTile(group)) return 3 + 2 * kCcMacroMaxTargets;
     int n = 0;
     page2RowAt(group, -1, &n);
     return n;
 }
 
-// Slot index (>= 0) or kRowNone for row `r` of Page 2's right pane.
+// Slot or macro index (>= 0) or -1 for row `r` of Page 2's right pane.
 int page2RowAt(uint8_t group, int r, int* outCount) {
     int seen = 0, found = -1;
-    for (int i = 0; i < kCcTemplateMaxSlots; ++i) {
-        const CcSlot& s = gCcTemplate.slots[i];
-        if (!s.valid || s.group != group) continue;
-        if (seen == r) found = i;
-        ++seen;
+    if (isMacroGroupTile(group)) {
+        seen = 3 + 2 * kCcMacroMaxTargets;
+        if (r >= 0 && r < seen) found = r;
+    } else {
+        for (int i = 0; i < kCcTemplateMaxSlots; ++i) {
+            const CcSlot& s = gCcTemplate.slots[i];
+            if (!s.valid || s.group != group) continue;
+            if (seen == r) found = i;
+            ++seen;
+        }
     }
     if (outCount) *outCount = seen;
     return found;
 }
 
 // "Label: value" text of a Page 2 row.
-void page2RowText(int row, char* out, size_t cap) {
-    if (row >= 0) {
+void page2RowText(uint8_t group, int row, char* out, size_t cap) {
+    if (row < 0) {
+        out[0] = '\0';
+        return;
+    }
+    if (isMacroGroupTile(group)) {
+        const int macroIdx = macroIndexForGroup(group);
+        const CcMacro& macro = gCcTemplate.macros[macroIdx];
+        if (row == 0) {
+            const int value = gCcTemplate.macroValues[macroIdx];
+            std::snprintf(out, cap, macro.bipolar ? "Value: %+d" : "Value: %d",
+                          macro.bipolar ? value - 64 : value);
+        } else if (row == 1) {
+            std::snprintf(out, cap, "Name: %s", macro.label);
+        } else if (row == 2) {
+            std::snprintf(out, cap, "Bipolar: %s", macro.bipolar ? "On" : "Off");
+        } else {
+            const int targetIdx = (row - 3) / 2;
+            const CcMacroTarget& target = macro.targets[targetIdx];
+            if ((row - 3) % 2 == 0) {
+                if (target.slot < gCcTemplate.slotCount && gCcTemplate.slots[target.slot].valid) {
+                    const char* label = ccSlotLabel(gCcTemplate, target.slot);
+                    if (label) std::snprintf(out, cap, "Parameter %d: %s", targetIdx + 1, label);
+                    else std::snprintf(out, cap, "Parameter %d: Slot %d", targetIdx + 1, int(target.slot) + 1);
+                } else {
+                    std::snprintf(out, cap, "Parameter %d: Unassigned", targetIdx + 1);
+                }
+            } else if (target.slot < gCcTemplate.slotCount && gCcTemplate.slots[target.slot].valid) {
+                std::snprintf(out, cap, "Amount %d: %+d%%", targetIdx + 1, int(target.amount));
+            } else {
+                std::snprintf(out, cap, "Amount %d: -", targetIdx + 1);
+            }
+        }
+        return;
+    }
+    {
         const CcSlot& s = gCcTemplate.slots[row];
         const uint8_t v = gCcTemplate.values[row];
         const char* lab = s.label[0] ? s.label : "?";
@@ -189,14 +269,26 @@ void page2RowText(int row, char* out, size_t cap) {
                 break;
             }
         }
-    } else {
-        out[0] = '\0';
     }
 }
 
 // 0..1 level of a Page 2 row for the right-edge meter.
-float page2RowFrac(int row) {
-    return row >= 0 ? float(gCcTemplate.values[row]) / 127.0f : 0.0f;
+float page2RowFrac(uint8_t group, int row) {
+    if (row < 0) return 0.0f;
+    if (isMacroGroupTile(group)) {
+        const int macroIdx = macroIndexForGroup(group);
+        if (row == 0) return float(gCcTemplate.macroValues[macroIdx]) / 127.0f;
+        const int targetIdx = (row - 3) / 2;
+        if (row >= 3 && (row - 3) % 2 == 1)
+            return float(int(gCcTemplate.macros[macroIdx].targets[targetIdx].amount) + 100) / 200.0f;
+        return 0.0f;
+    }
+    return float(gCcTemplate.values[row]) / 127.0f;
+}
+
+bool page2RowBipolar(uint8_t group, int row) {
+    return isMacroGroupTile(group) && row == 0 &&
+           gCcTemplate.macros[macroIndexForGroup(group)].bipolar;
 }
 
 void ccListColumn(Gfx& g, const Theme& th, int col, int sel) {
@@ -282,6 +374,11 @@ void InstrumentScreen::valueText(int c, char* out, int cap, float* frac, bool* b
                     uint8_t prog = app_.midiChProgram(uint8_t(ci - kFirstMidiInstrument));
                     copyStr(out, size_t(cap), "Program");
                     *frac = prog == 0xFF ? 0.0f : float(prog) / 127.0f;
+                } else if (isTemplateMacroSlot(m.cc[slotIdx])) {
+                    const uint8_t macroIdx = uint8_t(m.cc[slotIdx] - kTemplateMacroBase);
+                    const char* label = ccMacroLabel(gCcTemplate, macroIdx);
+                    copyStr(out, size_t(cap), label ? label : "---");
+                    *frac = label ? float(gCcTemplate.macroValues[macroIdx]) / 127.0f : 0.0f;
                 } else {
                     const int tslot = ccFieldSlot(gCcTemplate, m.cc[slotIdx], uint8_t(slotIdx));
                     copyStr(out, size_t(cap), tslot >= 0 ? ccSlotLabel(gCcTemplate, uint8_t(tslot)) : "---");
@@ -411,6 +508,15 @@ void InstrumentScreen::edit(int c, int d, bool tap) {
                 a.stepProgram(d > 0 ? 1 : -1);
                 return;
             }
+            if (isTemplateMacroSlot(m.cc[c - 2])) {
+                const uint8_t macroIdx = uint8_t(m.cc[c - 2] - kTemplateMacroBase);
+                if (gCcTemplate.macros[macroIdx].valid) {
+                    uint8_t& live = gCcTemplate.macroValues[macroIdx];
+                    live = uint8_t(clampi(int(live) + d, 0, 127));
+                    a.sendCcMacro(macroIdx, live);
+                }
+                return;
+            }
             const int tslot = ccFieldSlot(gCcTemplate, m.cc[c - 2], uint8_t(c - 2));
             if (tslot >= 0) {
                 uint8_t& live = gCcTemplate.values[tslot];
@@ -456,6 +562,15 @@ void InstrumentScreen::reset(int c) {
         if (c == 0) m.velocity = def.velocity;           // reset 127
         else if (c == 1) m.extra[0] = 0;                  // Offset reset 0
         else if (a.hasCcTemplate()) {
+            if (isTemplateMacroSlot(m.cc[c - 2])) {
+                const uint8_t macroIdx = uint8_t(m.cc[c - 2] - kTemplateMacroBase);
+                if (gCcTemplate.macros[macroIdx].valid) {
+                    gCcTemplate.macroValues[macroIdx] =
+                        gCcTemplate.macros[macroIdx].bipolar ? 64 : 0;
+                    a.sendCcMacro(macroIdx, gCcTemplate.macroValues[macroIdx]);
+                }
+                return;
+            }
             // Back to the slot's default value, sent to the synth.
             const int tslot = ccFieldSlot(gCcTemplate, m.cc[c - 2], uint8_t(c - 2));
             if (tslot >= 0) {
@@ -530,15 +645,17 @@ void InstrumentScreen::refreshBar() {
             // Page 2: F1 Presets/Templates, F2 Load, F3 Save, F4 Save As,
             // F5 Prog -, F6 Prog +, F7 Panic, F8 Back.
             const bool has = a.hasCcTemplate();
-            const bool canLoad = col0Presets_ ? (has && presetSaved()) : templateCount_ > 0;
+            const bool bank = col0Presets_ && templateCount_ < 0;
+            const bool selectedBank = col0Presets_ && !bank && presetIsBank(presetSel_);
+            const bool canLoad = col0Presets_ ? (has && (bank || presetSel_ == 0 || presetSaved())) : templateCount_ > 0;
             // INIT (slot 0) is read-only: F3 Save disabled when INIT is
             // highlighted. F4 Save As is always available when a template
             // is loaded.
-            const bool canSave = has && col0Presets_ && presetSel_ > 0;
+            const bool canSave = has && col0Presets_ && !bank && !selectedBank && presetSel_ > 0;
             b.set(0, col0Presets_ ? "Templates" : "Presets", "", has);
-            b.set(1, "Load", "", canLoad);
+            b.set(1, bank && templateSel_ == 0 ? "Back" : selectedBank ? "Open" : "Load", "", canLoad);
             b.set(2, "Save", "", canSave);
-            b.set(3, "Save As", "", has);
+            b.set(3, "Save As", "", has && (!bank || templateSel_ > 0));
             b.set(4, "Prog -", "", has);
             b.set(5, "Prog +", "", has);
             b.set(6, "Panic");   // always enabled: silence stuck notes at any time
@@ -578,18 +695,28 @@ void InstrumentScreen::refreshBar() {
 
 // ---- MIDI template Page 2 (templates / presets, group tiles, parameters) ----
 
-// Column 0 cursor: templates wrap, presets clamp. Moving never recalls a
-// preset; F2 (Load) or the jog-wheel push does.
+// [I] Presets load while scrolling; Shift moves the highlight without recall.
 void InstrumentScreen::moveCol0(int d) {
     if (col0Presets_ && app_.hasCcTemplate()) {
-        presetSel_ = clampi(presetSel_ + d, 0, presetCount_ - 1);
+        if (templateCount_ < 0) {
+            const int next = clampi(templateSel_ + d, 0, -templateCount_);
+            if (next == templateSel_) return;
+            templateSel_ = next;
+            if (next > 0 && !ui_.shift() && !app_.loadCcBankPatch(presetNames_[presetSel_], next - 1, false))
+                ui_.notify("Bank load failed");
+            return;
+        }
+        const int next = clampi(presetSel_ + d, 0, presetCount_ - 1);
+        if (next == presetSel_) return;
+        presetSel_ = next;
+        if (!ui_.shift() && !presetIsBank(next)) loadSelectedCol0Item(false);
     } else if (templateCount_ > 0) {
         templateSel_ = ((templateSel_ + d) % templateCount_ + templateCount_) % templateCount_;
     }
 }
 
 void InstrumentScreen::moveParamRow(int d) {
-    if (gCcTemplate.groupCount == 0) return;
+    if (page2GroupCount() == 0) return;
     const int nr = page2RowCount(midiGroup_);
     midiParamRow_ = uint8_t(clampi(int(midiParamRow_) + d, 0, nr > 0 ? nr - 1 : 0));
     midiListTop_ = wg::listFollow(int(midiParamRow_), nr, wg::listVisibleRows(wg::kPanelH), midiListTop_);
@@ -598,7 +725,7 @@ void InstrumentScreen::moveParamRow(int d) {
 // Left/Right: enter the group tiles from column 0, walk them, and leave them
 // again past the first tile.
 void InstrumentScreen::moveGroup(int d) {
-    const int count = int(gCcTemplate.groupCount);
+    const int count = page2GroupCount();
     if (midiPane_ == MidiPane::Templates) {
         if (d > 0 && app_.hasCcTemplate() && count > 0) {
             midiPane_ = MidiPane::Groups;
@@ -623,6 +750,81 @@ void InstrumentScreen::moveGroup(int d) {
 void InstrumentScreen::adjustHighlighted(int d, bool push) {
     const int row = page2RowAt(midiGroup_, int(midiParamRow_));
     if (row < 0) return;
+    if (isMacroGroupTile(midiGroup_)) {
+        const int macroIdx = macroIndexForGroup(midiGroup_);
+        CcMacro& macro = gCcTemplate.macros[macroIdx];
+        if (row == 0) {
+            uint8_t& value = gCcTemplate.macroValues[macroIdx];
+            value = push ? uint8_t(macro.bipolar ? 64 : 0)
+                         : uint8_t(clampi(int(value) + d, 0, 127));
+            app_.sendCcMacro(uint8_t(macroIdx), value);
+        } else if (row == 1) {
+            if (!push) return;
+            ui_.kb.open("Macro Name", macro.label, sizeof(macro.label) - 1, "Enter",
+                        [](void* context, bool ok, const char* text) {
+                            auto* screen = static_cast<InstrumentScreen*>(context);
+                            if (!ok || !text) return;
+                            const int index = macroIndexForGroup(screen->midiGroup_);
+                            if (index < 0) return;
+                            std::snprintf(gCcTemplate.macros[index].label,
+                                         sizeof(gCcTemplate.macros[index].label), "%s", text);
+                            gCcTemplate.macroConfigMask |= uint8_t(1u << index);
+                            screen->refreshBar();
+                            screen->ui_.dirty();
+                        },
+                        this);
+        } else if (row == 2) {
+            if (!push && d == 0) return;
+            macro.bipolar = !macro.bipolar;
+            gCcTemplate.macroConfigMask |= uint8_t(1u << macroIdx);
+            gCcTemplate.macroValues[macroIdx] = macro.bipolar ? 64 : 0;
+            app_.sendCcMacro(uint8_t(macroIdx), gCcTemplate.macroValues[macroIdx]);
+        } else {
+            const int targetIdx = (row - 3) / 2;
+            const int count = ccMacroTargetCount(macro);
+            CcMacroTarget& target = macro.targets[targetIdx];
+            if ((row - 3) % 2 == 0) {
+                if (push) {
+                    if (targetIdx < count) {
+                        setCcMacroTarget(macro, targetIdx, -1, target.amount);
+                        gCcTemplate.macroConfigMask |= uint8_t(1u << macroIdx);
+                        app_.sendCcMacro(uint8_t(macroIdx), gCcTemplate.macroValues[macroIdx]);
+                    }
+                    return;
+                }
+                if (d == 0 || targetIdx > count) return;
+                int currentChoice = 0;
+                int validCount = 0;
+                for (int i = 0; i < kCcTemplateMaxSlots; ++i) {
+                    if (!gCcTemplate.slots[i].valid) continue;
+                    ++validCount;
+                    if (i == target.slot) currentChoice = validCount;
+                }
+                const int nextChoice = clampi(currentChoice + d, 0, validCount);
+                int nextSlot = -1;
+                if (nextChoice > 0) {
+                    int choice = 0;
+                    for (int i = 0; i < kCcTemplateMaxSlots; ++i) {
+                        if (!gCcTemplate.slots[i].valid) continue;
+                        if (++choice == nextChoice) { nextSlot = i; break; }
+                    }
+                }
+                if (nextSlot == target.slot) return;
+                setCcMacroTarget(macro, targetIdx, nextSlot, targetIdx < count ? target.amount : 100);
+                gCcTemplate.macroConfigMask |= uint8_t(1u << macroIdx);
+                if (nextSlot >= 0)
+                    app_.sendCcMacro(uint8_t(macroIdx), gCcTemplate.macroValues[macroIdx]);
+            } else {
+                if (targetIdx >= count) return;
+                const int8_t nextAmount = push ? 100 : int8_t(clampi(int(target.amount) + d, -100, 100));
+                if (nextAmount == target.amount) return;
+                target.amount = nextAmount;
+                gCcTemplate.macroConfigMask |= uint8_t(1u << macroIdx);
+                app_.sendCcMacro(uint8_t(macroIdx), gCcTemplate.macroValues[macroIdx]);
+            }
+        }
+        return;
+    }
     const CcSlot& s = gCcTemplate.slots[row];
     uint8_t& val = gCcTemplate.values[row];
     const CcControlType ct = ccSlotControlType(gCcTemplate, row);
@@ -643,7 +845,8 @@ void InstrumentScreen::adjustHighlighted(int d, bool push) {
 // Save: overwrites the highlighted custom preset (presetSel_ > 0). INIT
 // (slot 0) is read-only and cannot be saved.
 void InstrumentScreen::savePreset() {
-    if (!col0Presets_ || presetSel_ <= 0 || presetSel_ >= presetCount_) return;
+    if (!col0Presets_ || templateCount_ < 0 || presetIsBank(presetSel_) ||
+        presetSel_ <= 0 || presetSel_ >= presetCount_) return;
     finishSavePreset(presetNames_[presetSel_]);
 }
 
@@ -651,7 +854,9 @@ void InstrumentScreen::savePreset() {
 void InstrumentScreen::savePresetAs(const char* initial) {
     if (!app_.hasCcTemplate()) return;
     char init[kCcStemCap] = {};
-    if (initial && initial[0]) copyStr(init, sizeof(init), initial);
+    if (templateCount_ < 0 && templateSel_ == 0) return;
+    if (templateCount_ < 0) copyStr(init, sizeof(init), templateNames_[templateSel_ - 1]);
+    else if (initial && initial[0]) copyStr(init, sizeof(init), initial);
     else if (presetSel_ > 0 && presetSel_ < presetCount_)
         copyStr(init, sizeof(init), presetNames_[presetSel_]);
     ui_.kb.open("Save Preset As", init, kCcStemCap - 1, "Save",
@@ -680,15 +885,18 @@ void InstrumentScreen::savePresetAsDone(bool ok, const char* text) {
     finishSavePreset(name);
 }
 
-// Shared post-save sequence: scan presets, select the saved name, switch to
-// the Templates list, and notify.
 void InstrumentScreen::finishSavePreset(const char* name) {
     App& a = app_;
-    if (!a.saveCcPreset(name)) return;
-    scanPresets();
-    // Select the newly saved preset.
-    for (int i = 1; i < presetCount_; ++i)
-        if (eqAsciiCI(presetNames_[i], name)) { presetSel_ = i; break; }
+    const bool bank = templateCount_ < 0;
+    if (!a.saveCcPreset(name, bank)) {
+        ui_.notify("Preset save failed");
+        return;
+    }
+    if (!bank) {
+        scanPresets();
+        for (int i = 1; i < presetCount_; ++i)
+            if (eqAsciiCI(presetNames_[i], name)) { presetSel_ = i; break; }
+    }
     col0Presets_ = true;
     midiPane_ = MidiPane::Templates;
     ui_.notify("Preset saved");
@@ -701,12 +909,19 @@ void InstrumentScreen::page2FKey(int f) {
     switch (f) {
         case 0:   // F1: column 0 shows Templates <-> Presets
             if (!has) break;
+            if (templateCount_ < 0) closeCcBank();
             col0Presets_ = !col0Presets_;
             if (col0Presets_) scanPresets();
             else scanTemplates();
             midiPane_ = MidiPane::Templates;
             break;
-        case 1: loadSelectedCol0Item(); break;   // F2: Load
+        case 1:                                  // F2: Load; Shift+F2: request a patch dump
+            if (ui_.shift()) {
+                if (has && a.requestCcDump()) ui_.notify("Dump requested");
+            } else {
+                loadSelectedCol0Item();
+            }
+            break;
         case 2:                                  // F3: Save
             if (has) savePreset();
             break;
@@ -722,6 +937,7 @@ void InstrumentScreen::page2FKey(int f) {
             ui_.notify("MIDI Panic sent");
             break;
         case 7:                                  // F8: Back to Page 1
+            if (templateCount_ < 0) closeCcBank();
             midiTemplatePage_ = false;
             midiPane_ = MidiPane::Templates;
             break;
@@ -744,13 +960,25 @@ bool InstrumentScreen::page2Button(uint8_t id, uint8_t state) {
             else moveParamRow(d);
             return true;
         }
-        case btn::Left: moveGroup(-1); return true;
-        case btn::Right: moveGroup(1); return true;
+        case btn::Left:
+            if (midiPane_ == MidiPane::Templates && templateCount_ < 0 && templateSel_ == 0) closeCcBank();
+            else moveGroup(-1);
+            return true;
+        case btn::Right:
+            if (midiPane_ == MidiPane::Templates && col0Presets_ && templateCount_ >= 0 &&
+                presetIsBank(presetSel_)) openCcBank();
+            else moveGroup(1);
+            return true;
         case btn::EncPush:
             if (midiPane_ == MidiPane::Templates) loadSelectedCol0Item();
             else adjustHighlighted(0, true);
             return true;
         case btn::Delete:   // back to Page 1
+            if (midiPane_ == MidiPane::Templates && templateCount_ < 0 && templateSel_ == 0) {
+                closeCcBank();
+                return true;
+            }
+            if (templateCount_ < 0) closeCcBank();
             midiTemplatePage_ = false;
             midiPane_ = MidiPane::Templates;
             return true;
@@ -770,10 +998,13 @@ void InstrumentScreen::onButton(uint8_t id, uint8_t state) {
             effects = false;
             column = 0;
         } else if (state == kPress && !pickerOpen) {
+            if (templateCount_ < 0) closeCcBank();
             midiTemplatePage_ = !midiTemplatePage_;
             midiPane_ = MidiPane::Templates;
             if (midiTemplatePage_) {
-                scanTemplates();
+                col0Presets_ = a.hasCcTemplate();
+                if (col0Presets_) scanPresets();
+                else scanTemplates();
                 column = 0;
             }
         }
@@ -1072,17 +1303,31 @@ void InstrumentScreen::ensureMidiChannelUiSynced() {
     midiGroup_ = 0;
     midiParamRow_ = 0;
     midiListTop_ = 0;
-    col0Presets_ = false;
+    col0Presets_ = midiTemplatePage_ && app_.hasCcTemplate();
     scanTemplates();   // sets templateSel_ to match app_.ccTemplateNameForChannel(uint8_t(ch))
     scanPresets();     // refreshes presetMask_ for the active template stem
     if (!app_.hasCcTemplate()) midiPane_ = MidiPane::Templates;   // pick a template on an unconfigured channel
 }
 
-void InstrumentScreen::loadSelectedCol0Item() {
+void InstrumentScreen::loadSelectedCol0Item(bool forceRefresh) {
     App& a = app_;
     midiPane_ = MidiPane::Templates;
     if (col0Presets_ && a.hasCcTemplate()) {
-        if (presetSaved()) a.loadCcPreset(presetNames_[presetSel_]);
+        if (templateCount_ < 0) {
+            if (templateSel_ == 0) closeCcBank();
+            else if (!a.loadCcBankPatch(presetNames_[presetSel_], templateSel_ - 1, forceRefresh))
+                ui_.notify("Bank load failed");
+            return;
+        }
+        if (presetIsBank(presetSel_)) {
+            openCcBank();
+            return;
+        }
+        const bool ok = presetSel_ == 0 && !presetSaved()
+                            ? a.loadCcInitDefaults()
+                            : a.loadCcPreset(presetNames_[presetSel_], forceRefresh || presetSel_ == 0);
+        if (!ok)
+            ui_.notify("Preset load failed");
         return;   // stay on the preset row until Right enters the group tiles
     }
 
@@ -1097,6 +1342,28 @@ void InstrumentScreen::loadSelectedCol0Item() {
     midiListTop_ = 0;
         midiPane_ = MidiPane::Groups;
     }
+}
+
+void InstrumentScreen::openCcBank() {
+    const int count = app_.indexCcBankPatches(presetNames_[presetSel_], templateNames_[0],
+                                              sizeof(templateNames_[0]), kMaxTemplateList);
+    if (count <= 0 || count > kMaxTemplateList) {
+        scanPresets();
+        ui_.notify("Bank open failed");
+        return;
+    }
+    templateCount_ = -count;
+    templateSel_ = 1;
+    if (!app_.loadCcBankPatch(presetNames_[presetSel_], 0)) {
+        closeCcBank();
+        ui_.notify("Bank load failed");
+    }
+}
+
+void InstrumentScreen::closeCcBank() {
+    app_.closeCcBank();
+    templateCount_ = 0;
+    scanPresets();
 }
 
 void InstrumentScreen::scanTemplates() {
@@ -1129,6 +1396,8 @@ int cmpAsciiCI(const char* a, const char* b) {
 }
 
 void InstrumentScreen::scanPresets() {
+    app_.closeCcBank();
+    if (col0Presets_) templateCount_ = 0;
     // INIT is always pinned at index 0.
     copyStr(presetNames_[0], sizeof(presetNames_[0]), "INIT");
     initPresetExists_ = app_.ccPresetExists("INIT");
@@ -1141,38 +1410,42 @@ void InstrumentScreen::scanPresets() {
     char dir[96];
     std::snprintf(dir, sizeof(dir), "Patches/MIDI/%s", stem);
 
-    // Reuse scanStemList() to list all .ccpre stems into presetNames_[1..],
-    // then drop any "INIT" duplicate (it stays pinned at index 0) and sort.
-    presetCount_ = scanStemList(dir, ".ccpre", presetNames_[0], sizeof(presetNames_[0]), 1, kMaxTemplateList);
-
-    // Remove any "INIT" entry from indices 1..presetCount_-1.
-    int dst = 1;
-    for (int i = 1; i < presetCount_; ++i) {
-        if (eqAsciiCI(presetNames_[i], "INIT")) continue;
-        if (dst != i) copyStr(presetNames_[dst], sizeof(presetNames_[dst]), presetNames_[i]);
-        ++dst;
-    }
-    presetCount_ = dst;
+    // [I] Prefer .ccpre when the same stem also has a native SysEx file.
+    uint8_t bankFlags[kMaxTemplateList] = {};
+    presetCount_ = scanStemList(dir, ".ccpre", presetNames_[0], sizeof(presetNames_[0]), 1, kMaxTemplateList, true);
+    presetCount_ = scanStemList(dir, ".syx", presetNames_[0], sizeof(presetNames_[0]),
+                                presetCount_, kMaxTemplateList, true, bankFlags,
+                                gCcTemplate.flags.bankFormat != uint8_t(CcBankFormat::None));
 
     // Sort presetNames_[1..presetCount_-1] case-insensitively (insertion sort).
     for (int i = 1; i < presetCount_; ++i) {
         char key[kCcStemCap];
         copyStr(key, sizeof(key), presetNames_[i]);
+        const uint8_t bank = bankFlags[i];
         int j = i - 1;
         while (j >= 1 && cmpAsciiCI(presetNames_[j], key) > 0) {
             copyStr(presetNames_[j + 1], sizeof(presetNames_[j + 1]), presetNames_[j]);
+            bankFlags[j + 1] = bankFlags[j];
             --j;
         }
         copyStr(presetNames_[j + 1], sizeof(presetNames_[j + 1]), key);
+        bankFlags[j + 1] = bank;
     }
     // Clamp presetSel_ into range.
     if (presetSel_ >= presetCount_) presetSel_ = presetCount_ > 0 ? presetCount_ - 1 : 0;
+    if (col0Presets_) {
+        auto* flags = reinterpret_cast<uint8_t*>(templateNames_);
+        std::memset(flags, 0, 8);
+        for (int i = 1; i < presetCount_; ++i)
+            if (bankFlags[i])
+                flags[i / 8] |= uint8_t(1u << (i % 8));
+    }
 }
 
 bool InstrumentScreen::presetSaved() const {
     if (presetSel_ == 0) return initPresetExists_;
     // Every entry at 1..presetCount_-1 was just scanned from an existing
-    // .ccpre file on disk, so no redundant SD stat is needed per UI frame.
+    // preset file on disk, so no redundant SD stat is needed per UI frame.
     return presetSel_ > 0 && presetSel_ < presetCount_;
 }
 
@@ -1182,22 +1455,33 @@ bool InstrumentScreen::presetSaved() const {
 // missing). Hidden entries (macOS "._x" sidecars) and stems that do not fit
 // `stride` are skipped rather than truncated into a different name.
 int InstrumentScreen::scanStemList(const char* dir, const char* ext, char* out, size_t stride,
-                                   int startIdx, int maxCount) {
+                                   int startIdx, int maxCount, bool unique,
+                                   uint8_t* bankFlags, bool classifyBanks) {
     struct Ctx {
         const char* ext;
         char* out;
         size_t stride;
         int count;
         int maxCount;
-    } ctx{ext, out, stride, startIdx, maxCount};
+        bool unique;
+        uint8_t* bankFlags;
+        bool classifyBanks;
+    } ctx{ext, out, stride, startIdx, maxCount, unique, bankFlags, classifyBanks};
     auto fn = [](const IStorage::DirEntry& e, void* p) -> bool {
         Ctx* c = static_cast<Ctx*>(p);
         if (e.isDir || e.name[0] == '.' || c->count >= c->maxCount || !endsWithAsciiCI(e.name, c->ext)) return true;
         const size_t stemLen = std::strlen(e.name) - std::strlen(c->ext);
         if (stemLen == 0 || stemLen >= c->stride) return true;
+        char stem[kCcStemCap];
+        if (stemLen >= sizeof(stem)) return true;
+        std::memcpy(stem, e.name, stemLen);
+        stem[stemLen] = '\0';
+        if (c->unique)
+            for (int i = 0; i < c->count; ++i)
+                if (eqAsciiCI(c->out + size_t(i) * c->stride, stem)) return true;
         char* dst = c->out + size_t(c->count) * c->stride;
-        std::memcpy(dst, e.name, stemLen);
-        dst[stemLen] = '\0';
+        std::memcpy(dst, stem, stemLen + 1);
+        if (c->bankFlags) c->bankFlags[c->count] = c->classifyBanks && e.size > 512;
         ++c->count;
         return true;
     };
@@ -1214,7 +1498,9 @@ void InstrumentScreen::stepPage1Slot(int delta) {
     const int idx = ci - kFirstMidiInstrument;
     MidiInstrument m = a.project.midiInstrument(idx);
     const uint8_t raw = m.cc[column - 2];
-    const int cur = (raw == kTemplateProgramSlot) ? int(kTemplateProgramSlot) : ccFieldSlot(gCcTemplate, raw, uint8_t(column - 2));
+    const int cur = (raw == kTemplateProgramSlot || isTemplateMacroSlot(raw))
+                        ? int(raw)
+                        : ccFieldSlot(gCcTemplate, raw, uint8_t(column - 2));
     const int pos = cur >= 0 ? slots.posOf(uint8_t(cur)) : 0;
     m.cc[column - 2] = slots.idx[((pos + delta) % slots.n + slots.n) % slots.n];
     a.project.setMidiInstrument(idx, m);
@@ -1233,15 +1519,32 @@ void InstrumentScreen::drawMidiTemplatePage(Gfx& g) {
         int count = 0;
         int sel = 0;
         if (col0Presets_ && a.hasCcTemplate()) {
-            for (int i = 0; i < presetCount_; ++i) items[i] = presetNames_[i];
-            count = presetCount_;
-            sel = presetSel_;
+            const bool bank = templateCount_ < 0;
+            CcPresetList ctx{bank};
+            wg::ListView v;
+            v.x = wg::columnX(0);
+            v.w = wg::columnW(1);
+            v.count = bank ? 1 - templateCount_ : presetCount_;
+            v.sel = bank ? templateSel_ : presetSel_;
+            if (bank) v.h -= wg::kListRowH;
+            v.top = wg::listFollow(v.sel, v.count, wg::listVisibleRows(v.h), 0);
+            v.selStyle = wg::ListSel::kWhite;
+            v.item = ccPresetItem;
+            v.ctx = &ctx;
+            wg::list(g, th, v);
+            if (bank) {
+                char position[16];
+                std::snprintf(position, sizeof(position), "%d/%d", templateSel_, -templateCount_);
+                g.fill(v.x, v.y + v.h, v.w + 1, wg::kListRowH, th.slot(slot::kList + 3));
+                g.text(v.x + v.w / 2, v.y + v.h + wg::kListRowH / 2, kFont1,
+                       th.slot(slot::kList + 4), position, IDisplay::kOptCenter);
+            }
         } else {
             for (int i = 0; i < templateCount_; ++i) items[i] = templateNames_[i];
             count = templateCount_;
             sel = templateSel_;
+            listColumn(g, th, 0, 1, items, count, sel);
         }
-        listColumn(g, th, 0, 1, items, count, sel);
     }
 
     if (!a.hasCcTemplate()) {
@@ -1266,14 +1569,19 @@ void InstrumentScreen::drawMidiTemplatePage(Gfx& g) {
     const int cellW = gridW / kGridCols;
     wg::panel(g, th, gridX, wg::kPanelY, gridW, wg::kPanelH);
     const uint32_t focus = th.slot(slot::kFocusFrame);
-    for (uint8_t idx = 0; idx < gCcTemplate.groupCount && idx < kGridCols * kGridRows; ++idx) {
+    for (uint8_t idx = 0; idx < page2GroupCount() && idx < kGridCols * kGridRows; ++idx) {
         const int col = idx % kGridCols;
         const int row = idx / kGridCols;
         const int tx = gridX + col * cellW + kTilePadX;
         const int ty = wg::kPanelY + kTileTopOffset + row * (kTileH + kTileGapY);
         const int tw = cellW - 2 * kTilePadX;
         const bool selected = (idx == int(midiGroup_) && midiPane_ == MidiPane::Groups);
+        char macroLabel[4];
         const char* label = ccGroupLabel(gCcTemplate, idx);
+        if (isMacroGroupTile(idx)) {
+            std::snprintf(macroLabel, sizeof(macroLabel), "M%d", macroIndexForGroup(idx) + 1);
+            label = macroLabel;
+        }
         if (selected) {
             wg::key(g, th, tx, ty, tw, kTileH, label, true, wg::kThemeColour, focus);
         } else {
@@ -1301,7 +1609,7 @@ void InstrumentScreen::drawMidiTemplatePage(Gfx& g) {
     for (int k = 0; k < visible && midiListTop_ + k < nr; ++k) {
         const int i = midiListTop_ + k;
         char line[48];
-        page2RowText(page2RowAt(midiGroup_, i), line, sizeof(line));
+        page2RowText(midiGroup_, page2RowAt(midiGroup_, i), line, sizeof(line));
         const int y = v.y + 17 + wg::kListRowH * k;
         const bool rowSel = (i == int(midiParamRow_) && midiPane_ == MidiPane::Groups);
         g.text(lx + 13, y, kFont1, rowSel ? white : dim, line, IDisplay::kOptCenterY);
@@ -1309,7 +1617,9 @@ void InstrumentScreen::drawMidiTemplatePage(Gfx& g) {
 
     // Right-edge vertical meter for the highlighted row.
     if (midiPane_ == MidiPane::Groups && nr > 0)
-        barColumn(g, th, 7, page2RowFrac(page2RowAt(midiGroup_, int(midiParamRow_))), false, true);
+        barColumn(g, th, 7,
+                  page2RowFrac(midiGroup_, page2RowAt(midiGroup_, int(midiParamRow_))),
+                  page2RowBipolar(midiGroup_, page2RowAt(midiGroup_, int(midiParamRow_))), true);
 }
 
 void InstrumentScreen::draw(Gfx& g) {
@@ -1412,8 +1722,8 @@ void InstrumentScreen::draw(Gfx& g) {
                     int tslot = ccFieldSlot(gCcTemplate, m.cc[c - 2], uint8_t(c - 2));
                     int pos = tslot >= 0 ? slots.posOf(uint8_t(tslot)) : 0;
                     // Adjust pos if the current slot is Program (last in list)
-                    if (m.cc[c - 2] == kTemplateProgramSlot) {
-                        pos = slots.posOf(kTemplateProgramSlot);
+                    if (m.cc[c - 2] == kTemplateProgramSlot || isTemplateMacroSlot(m.cc[c - 2])) {
+                        pos = slots.posOf(m.cc[c - 2]);
                     }
                     const int win = slots.n < kRows ? slots.n : kRows;
                     // Start position: center the Program slot in view, or use normal centering
@@ -1425,6 +1735,9 @@ void InstrumentScreen::draw(Gfx& g) {
                         if (slotId == kTemplateProgramSlot) {
                             // Render "Program" for the built-in Program Change slot
                             std::memcpy(shortBuf[i], "Program", 7);
+                        } else if (isTemplateMacroSlot(slotId)) {
+                            const char* label = ccMacroLabel(gCcTemplate, uint8_t(slotId - kTemplateMacroBase));
+                            std::strncpy(shortBuf[i], label ? label : "Macro", 7);
                         } else {
                             // 7 visible characters fit a column.
                             std::strncpy(shortBuf[i], ccSlotLabel(gCcTemplate, slotId), 7);

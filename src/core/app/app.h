@@ -3,6 +3,7 @@
 // spec 02 §1.1).
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 #include "app/capture.h"
@@ -134,6 +135,11 @@ struct ImportProbe {
     uint8_t playMode = 0;
     uint16_t loopPoint1 = 0;
 };
+
+class App;
+constexpr size_t kCcBankCacheBytes = sizeof(audio::StemBlock);
+// Main-loop-only buffer; the platform invalidates it before WAV export.
+void configureCcBankCache(App& app, uint8_t* buffer);
 
 class App final : public ISequencerHost {
 public:
@@ -592,7 +598,8 @@ public:
     // ---- MIDI CC input (midi_cc.h; spec 12 §B, spec 05 appendix C §8) ----
     // One accepted Control Change (after the Config "CC in" port/channel
     // filter): Performance (screen active), master levels, instrument map.
-    void handleControlChange(uint8_t cc, uint8_t value);
+    void handleControlChange(uint8_t cc, uint8_t value) { handleControlChange(0, 0, cc, value); }
+    void handleControlChange(uint8_t portIdx, uint8_t ch, uint8_t cc, uint8_t value);
     // 2.x: an accepted MIDI input pitch bend (after the "Notes in" filter).
     // Live notes only, +-kLiveBendSemis: sample instruments bend their track
     // voice, synth slots their live voices, MIDI instruments get it forwarded.
@@ -637,6 +644,8 @@ public:
     // Called only from the Instrument screen and preset recall -- never from
     // incoming MIDI handling, so there is no CC<->SysEx conversion.
     bool sendCcSlot(uint8_t slot, uint8_t value);
+    bool sendCcMacro(uint8_t macroIdx, uint8_t value);
+    bool requestCcDump();
     // Step the current MIDI channel's Program Change number by one (dir < 0:
     // down, else up; wraps 0..127, from Off: down -> 127, up -> 0) and send it
     // as the 2-byte 0xCn pp. False when the template is not the channel's.
@@ -658,11 +667,17 @@ private:
     // Paced CC preset recall state machine (App::tickCcRecall()).
     struct CcRecallState {
         bool active = false;
-        uint8_t ch = 0;         // 0..15 target MIDI channel
+        uint8_t ch = 0;         // low nibble: MIDI channel; bit 7: bank slots only
         uint8_t nextSlot = 0;   // 0..kCcTemplateMaxSlots
         uint8_t waitTicks = 0;  // countdown before next packet burst
+        uint8_t changed[(kCcTemplateMaxSlots + 7) / 8] = {};
+        uint8_t known[(kCcTemplateMaxSlots + 7) / 8] = {};
+        uint8_t knownChannel = 0xFF;
+        uint8_t knownPorts = 0;
     };
     CcRecallState recall_;
+    void invalidateCcRecall();
+    void syncCcRecallRoute(uint8_t ch, uint8_t ports);
 
 public:
     // ---- MIDI CC / SysEx presets (Patches/MIDI/<stem>/<name>.ccpre) -------
@@ -670,13 +685,18 @@ public:
     // Returns true on success with `path` filled in; false otherwise.
     bool resolveActivePreset(const char* name, char* path, size_t cap);
     // Save current gCcTemplate.values to Patches/MIDI/<stem>/<name>.ccpre. Returns false on failure.
-    bool saveCcPreset(const char* name);
+    bool saveCcPreset(const char* name, bool preserveBank = false);
     // True when Patches/MIDI/<stem>/<name>.ccpre already exists for the
     // active channel's template.
     bool ccPresetExists(const char* name);
     // Load Patches/MIDI/<stem>/<name>.ccpre into gCcTemplate.values and start
     // paced recall.
-    bool loadCcPreset(const char* name);
+    bool loadCcPreset(const char* name, bool forceRefresh = true);
+    int indexCcBankPatches(const char* name, char* names, size_t stride, int maxNames);
+    bool loadCcBankPatch(const char* name, int patch, bool forceRefresh = true);
+    void closeCcBank();
+    // Reset the active template's values to their defaults and start paced recall.
+    bool loadCcInitDefaults();
     // One tick of the paced recall state machine, once per App::loop() pass.
     // Zero overhead when recall_.active is false.
     void tickCcRecall();
@@ -689,7 +709,8 @@ public:
     // (Re)start paced CC preset recall for channel `ch`. `initialDelay` sets
     // the debounce before slot 0 transmits so rapid preset scrolling always
     // resets nextSlot, waitTicks, and active consistently.
-    void startCcRecall(uint8_t ch, uint8_t initialDelay = 0);
+    void startCcRecall(uint8_t ch, uint8_t initialDelay = 0,
+                       const uint8_t* previousValues = nullptr);
 
     // ---- export / render (render.cpp) -------------------------------------
     // Offline render through the engine (spec 04 §6.1). stems: `path` is a
@@ -807,6 +828,7 @@ private:
     void serviceMidi();
     void loopUsbStorage(uint32_t now);   // loop() while the computer owns the card
     void midiByte(MidiPortId port, uint8_t b);
+    void handleSysEx(uint8_t portIdx, const uint8_t* data, size_t len);
     void handleMidiMessage(uint8_t st, uint8_t d1, uint8_t d2);
     // Project job internals (project_io.cpp).
     bool jobUnit(uint32_t& cost);
@@ -987,9 +1009,19 @@ private:
     void placeResample(int slot, uint32_t bars, const uint16_t* sliceSteps, int slices);
     uint32_t playStart_ = 0;
     uint32_t lastNoCardTry_ = 0;
-    // MIDI input parser per port.
+    struct NrpnRxState {
+        uint8_t nrpnMsb = 0x7F;
+        uint8_t nrpnLsb = 0x7F;
+        uint8_t rpnMsb = 0x7F;
+        uint8_t rpnLsb = 0x7F;
+        uint8_t dataMsb = 0;
+        bool isRpn = false;
+        bool active = false;
+    };
+    // MIDI input parser and parameter state per port/channel.
     struct MidiIn {
         uint8_t status = 0, data[2] = {}, count = 0;
+        NrpnRxState nrpn[16] = {};
     } midiIn_[2];
     // Per-track audition record (spec 07 Q7: track record +0x60/+0x61/+0x78/+0x7C).
     struct Audition {

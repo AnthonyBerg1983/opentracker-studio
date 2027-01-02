@@ -2,6 +2,7 @@
 // Instrument MIDI Mapping page. PLAN_PHASE2 B2 (T2a, T2b).
 #include <dirent.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -30,6 +31,8 @@ static void cc(Harness& h, uint8_t ch, uint8_t num, uint8_t val) {
     h.midi.in.push_back(val);
     h.run(10);
 }
+
+static void writeText(IStorage& fs, const char* path, const std::string& text);
 
 // ---- pure helpers ------------------------------------------------------------
 
@@ -218,6 +221,163 @@ TEST(app_cc_port_channel_and_running_status) {
     // Note-in settings do not gate CC.
     CHECK_EQ(a.cfg.notesIn, 0);
     CHECK(a.unsavedChanges());
+}
+
+TEST(app_cc_template_rx_syncs_cc_nrpn_rpn_without_echo) {
+    Harness h;
+    App& a = *h.app;
+    IStorage& fs = *a.hal().storage;
+    fs.mkdir("Patches");
+    fs.mkdir("Patches/MIDI");
+    writeText(fs, "Patches/MIDI/rx_sync.ccmap",
+              "[slot.0]\nmode=cc\ncc=74\nmin=10\nmax=110\n"
+              "[slot.1]\nmode=nrpn\nnrpn_msb=1\nnrpn_lsb=2\nnrpn_14bit=1\nchannel=4\nmin=0\nmax=16383\n"
+              "[slot.2]\nmode=rpn\nnrpn_msb=3\nnrpn_lsb=4\nchannel=4\n");
+    a.setCurrentInstrument(kFirstMidiInstrument + 3);
+    CHECK(a.loadCcTemplateForInstrument("rx_sync"));
+    a.cfg.ccIn = 1;
+    a.cfg.midiOut = 1;
+
+    cc(h, 3, 74, 60);
+    CHECK_EQ(gCcTemplate.values[0], unscaleCcSlotValue(gCcTemplate.slots[0], 60));
+
+    cc(h, 3, 99, 1);
+    cc(h, 3, 98, 2);
+    cc(h, 3, 6, 10);       // 14-bit coarse update without waiting for CC 38
+    const uint8_t coarse = unscaleCcSlotValue(gCcTemplate.slots[1], 10 << 7);
+    CHECK_EQ(gCcTemplate.values[1], coarse);
+    cc(h, 3, 38, 100);
+    CHECK_EQ(gCcTemplate.values[1], unscaleCcSlotValue(gCcTemplate.slots[1], (10 << 7) | 100));
+
+    cc(h, 3, 101, 3);
+    cc(h, 3, 100, 4);
+    cc(h, 3, 6, 64);
+    CHECK_EQ(gCcTemplate.values[2], 64);
+    cc(h, 3, 38, 100);     // 7-bit RPN slots ignore the LSB
+    CHECK_EQ(gCcTemplate.values[2], 64);
+
+    const uint8_t beforeOtherPort = gCcTemplate.values[1];
+    a.handleControlChange(0, 3, 6, 100);  // DIN has no NRPN selection state yet
+    CHECK_EQ(gCcTemplate.values[1], beforeOtherPort);
+    cc(h, 3, 99, 127);
+    cc(h, 3, 98, 127);     // null NRPN deactivates the parameter
+    cc(h, 3, 6, 90);
+    CHECK_EQ(gCcTemplate.values[1], unscaleCcSlotValue(gCcTemplate.slots[1], (10 << 7) | 100));
+    CHECK(h.midi.sent.empty());           // RX updates never echo to MIDI out
+}
+
+TEST(app_sysex_rx_framing_matching_and_dump_request) {
+    Harness h;
+    App& a = *h.app;
+    const char* ini =
+        "[synth]\nchannel_base=1\ndevice_id=5\n"
+        "dump_req=F0 41 id ch 11 cs F7\ndump_checksum=roland\n"
+        "dump_header=F0 7D 01\ndump_len=7\nauto_dump=1\n"
+        "[slot.0]\nmode=cc\ncc=74\nmin=0\nmax=127\n"
+        "rx_msg=F0 41 id ch 20 vv cs F7\n"
+        "[slot.1]\nmode=sysex\nmsg=F0 42 ch 30 vv vv F7\n"
+        "encoding=14bit\nmin=0\nmax=16383\n"
+        "[slot.2]\nmode=cc\nrx_offset=3\nmin=0\nmax=127\n"
+        "[slot.3]\nmode=cc\nrx_offset=4\nrx_encoding=14bit\nmin=0\nmax=16383\n";
+    const std::string fullIni = std::string(ini) +
+        "[slot.4]\nmode=cc\nrx_msg=F0 43 ch 40 vv vv F7\n"
+        "rx_encoding=nib_lo_hi\nmin=0\nmax=255\n"
+        "[slot.5]\nmode=cc\nrx_msg=F0 44 ch 40 vv vv F7\n"
+        "rx_encoding=nib_hi_lo\nmin=0\nmax=255\n";
+    CHECK(parseCcTemplate(fullIni.c_str(), fullIni.size(), gCcTemplate));
+    gCcTemplate.ownerChannel = 2;
+    a.cfg.ccIn = 1;
+    a.cfg.midiOut = 1;
+
+    h.midi.in.insert(h.midi.in.end(), {0xF0, 0x41, 5, 3, 0x20, 0xF8, 100, 0x55, 0xF7});
+    h.run(10);
+    CHECK_EQ(gCcTemplate.values[0], 100);
+
+    h.midi.in.insert(h.midi.in.end(), {0xF0, 0x42, 3, 0x30, 64, 0, 0xF7});
+    h.run(10);
+    CHECK_EQ(gCcTemplate.values[1], 64);
+
+    h.midi.in.insert(h.midi.in.end(), {0xF0, 0x43, 3, 0x40, 12, 3, 0xF7});
+    h.midi.in.insert(h.midi.in.end(), {0xF0, 0x44, 3, 0x40, 3, 12, 0xF7});
+    h.run(10);
+    CHECK_EQ(gCcTemplate.values[4], 30);
+    CHECK_EQ(gCcTemplate.values[5], 30);
+
+    const uint8_t beforeFiltered = gCcTemplate.values[0];
+    a.cfg.ccIn = 2;  // USB packet is filtered when CC in is DIN-only.
+    h.midi.in.insert(h.midi.in.end(), {0xF0, 0x41, 5, 3, 0x20, 50, 0x55, 0xF7});
+    h.run(10);
+    CHECK_EQ(gCcTemplate.values[0], beforeFiltered);
+    a.cfg.ccIn = 1;
+
+    std::vector<uint8_t> oversized{0xF0};
+    oversized.insert(oversized.end(), 260, 0x20);
+    oversized.push_back(0xF7);
+    h.midi.in.insert(h.midi.in.end(), oversized.begin(), oversized.end());
+    h.run(20);
+    CHECK_EQ(gCcTemplate.values[0], beforeFiltered);
+
+    h.midi.in.insert(h.midi.in.end(), {0xF0, 0x7D, 1, 119, 64, 0, 0xF7});
+    h.run(10);
+    CHECK_EQ(gCcTemplate.values[2], 119);
+    CHECK_EQ(gCcTemplate.values[3], 64);
+    CHECK(h.midi.sent.empty());
+
+    const uint8_t beforeAbort = gCcTemplate.values[0];
+    h.midi.in.insert(h.midi.in.end(), {0xF0, 0x41, 5, 3, 0x20, 127, 0x55, 0x90, 60, 100});
+    h.run(10);
+    CHECK_EQ(gCcTemplate.values[0], beforeAbort);
+
+    uint8_t request[24] = {};
+    CHECK_EQ(buildCcDumpRequest(gCcTemplate, 2, request, sizeof(request)), 7);
+    CHECK_EQ(request[0], 0xF0);
+    CHECK_EQ(request[2], 5);
+    CHECK_EQ(request[3], 3);
+    CHECK_EQ(request[5], 38);
+    CHECK_EQ(request[6], 0xF7);
+    CHECK(a.requestCcDump());
+    CHECK_EQ(h.midi.sent.size(), 7u);
+    CHECK_EQ(h.midi.sent[5], 38);
+
+    h.midi.sent.clear();
+    h.midi.in.insert(h.midi.in.end(), {0xC2, 42});
+    h.run(10);
+    CHECK_EQ(a.midiChProgram(2), 42);
+    CHECK_EQ(h.midi.sent.size(), 7u);    // auto_dump follows accepted Program Change
+}
+
+TEST(app_template_cc_preempts_sample_instrument_cc) {
+    Harness h;
+    App& a = *h.app;
+    const char* ini = "[slot.0]\nmode=cc\ncc=7\n[slot.1]\nmode=cc\ncc=71\n";
+    CHECK(parseCcTemplate(ini, std::strlen(ini), gCcTemplate));
+    gCcTemplate.ownerChannel = 0;
+    a.cfg.ccIn = 1;
+    a.instrPresent[0] = true;
+    a.setCurrentInstrument(0);
+    a.instruments[0].volume = 50;
+
+    cc(h, 0, 7, 127);
+    CHECK_EQ(gCcTemplate.values[0], 127);
+    CHECK_EQ(a.instruments[0].volume, 50);
+    const uint32_t masterVolume = midicc::masterOffset(71);
+    const uint8_t beforeMaster = a.project.u8(masterVolume);
+    cc(h, 0, 71, 127);
+    CHECK_EQ(gCcTemplate.values[1], 127);
+    CHECK_EQ(a.project.u8(masterVolume), beforeMaster);
+    CHECK(h.midi.sent.empty());
+}
+
+TEST(cc_template_rejects_rx_pattern_pool_overflow) {
+    std::string ini;
+    for (int i = 0; i < 110; ++i) {
+        ini += "[slot.";
+        ini += std::to_string(i);
+        ini += "]\nmode=cc\nrx_msg=F0 01 02 03 04 05 06 07 08 F7\n";
+    }
+    CcTemplate tmpl;
+    CHECK(!parseCcTemplate(ini.c_str(), ini.size(), tmpl));
+    CHECK(!tmpl.valid);
 }
 
 TEST(app_cc_applies_while_playing) {
@@ -1581,6 +1741,29 @@ TEST(cc_program_change_is_two_bytes) {
     CHECK(h.midi.sent.empty());
 }
 
+TEST(app_incoming_program_change_updates_without_echo) {
+    Harness h;
+    App& a = *h.app;
+    a.cfg.ccIn = 1;
+    a.cfg.ccInChannel = 4;
+    a.cfg.midiOut = 1;
+    a.setCurrentInstrument(kFirstMidiInstrument + 3);
+
+    h.midi.in.insert(h.midi.in.end(), {0xC2, 42});  // filtered: channel 3, configured channel 4
+    h.run(10);
+    CHECK_EQ(a.midiChProgram(2), 0xFF);
+
+    h.midi.in.insert(h.midi.in.end(), {0xC3, 42});
+    h.run(10);
+    CHECK_EQ(a.midiChProgram(3), 42);
+    CHECK(h.midi.sent.empty());           // incoming PC is never echoed
+
+    a.cfg.ccIn = 2;                       // DIN only; the fake input is USB
+    h.midi.in.insert(h.midi.in.end(), {0xC3, 17});
+    h.run(10);
+    CHECK_EQ(a.midiChProgram(3), 42);
+}
+
 // ---- regression: owner channel isolation across MIDI channels -----
 
 TEST(cc_template_owner_channel_isolation) {
@@ -1873,6 +2056,94 @@ TEST(cc_emit_scales_cc_mode_to_slot_min_max) {
     }
 }
 
+TEST(cc_template_macro_parse_emit_and_preset_round_trip) {
+    const char* ini =
+        "[slot.0]\nlabel=Cutoff\nmode=cc\ncc=74\nmin=0\nmax=127\n"
+        "[slot.1]\nlabel=Resonance\nmode=nrpn\nnrpn_msb=1\nnrpn_lsb=2\nnrpn_14bit=1\n"
+        "[macro.0]\nlabel=Cutoff+Res\ndefault=64\ntarget0=0:100\ntarget1=1:-100\nbipolar=0\n";
+    CcTemplate t;
+    CHECK(parseCcTemplate(ini, std::strlen(ini), t));
+    CHECK_EQ(t.macroCount, kCcTemplateMaxMacros);
+    CHECK(t.macros[0].valid);
+    CHECK(std::strcmp(ccMacroLabel(t, 0), "Cutoff+Res") == 0);
+    CHECK(std::strcmp(ccMacroLabel(t, 6), "Macro 7") == 0);
+    CHECK(isTemplateMacroSlot(0xF6));
+    CHECK(!isTemplateMacroSlot(0xF7));
+    CHECK_EQ(t.macroValues[0], 64);
+    CHECK_EQ(evalCcMacroTarget(t.macros[0], t.macros[0].targets[0], 0), 0);
+    CHECK_EQ(evalCcMacroTarget(t.macros[0], t.macros[0].targets[0], 127), 127);
+    CHECK_EQ(evalCcMacroTarget(t.macros[0], t.macros[0].targets[1], 0), 127);
+    CHECK_EQ(evalCcMacroTarget(t.macros[0], t.macros[0].targets[1], 127), 0);
+    CHECK_EQ(ccMacroTargetCount(t.macros[0]), 2);
+    CcMacro bipolar = t.macros[0];
+    bipolar.bipolar = true;
+    CHECK_EQ(evalCcMacroTarget(bipolar, bipolar.targets[0], 0), 0);
+    CHECK_EQ(evalCcMacroTarget(bipolar, bipolar.targets[0], 64), 64);
+    CHECK_EQ(evalCcMacroTarget(bipolar, bipolar.targets[0], 127), 127);
+
+    std::vector<std::vector<uint8_t>> packets;
+    auto send = [&](const uint8_t* data, uint8_t len) { packets.emplace_back(data, data + len); };
+    CHECK(emitCcMacro(t, 0, 3, 127, send));
+    CHECK_EQ(t.macroValues[0], 127);
+    CHECK_EQ(t.values[0], 127);
+    CHECK_EQ(t.values[1], 0);
+    CHECK_EQ(packets.size(), 5u);
+    CHECK((packets[0] == std::vector<uint8_t>{0xB3, 74, 127}));
+    CHECK((packets[1] == std::vector<uint8_t>{0xB3, 99, 1}));
+    CHECK((packets[4] == std::vector<uint8_t>{0xB3, 38, 0}));
+
+    char preset[512];
+    const size_t written = formatCcPreset(t, "macro-test", nullptr, 0xFF, preset, sizeof(preset));
+    CHECK(written > 0);
+    CHECK(std::strstr(preset, "m0=127\n") != nullptr);
+    CcPreset parsed;
+    CHECK(parseCcPreset(preset, written, parsed));
+    CHECK_EQ(parsed.macroMask, (1 << kCcTemplateMaxMacros) - 1);
+    CHECK_EQ(parsed.macroValues[0], 127);
+    CHECK(parsed.macroDefMask & 1);
+    CHECK(std::strcmp(parsed.macroDefs[0].label, "Cutoff+Res") == 0);
+    CHECK_EQ(parsed.macroDefs[0].targets[1].amount, -100);
+
+    const char* legacyMap =
+        "[slot.0]\nlabel=A\n[macro.0]\ntarget0=0:20..115\n";
+    CcTemplate legacyTemplate;
+    CHECK(parseCcTemplate(legacyMap, std::strlen(legacyMap), legacyTemplate));
+    CHECK_EQ(legacyTemplate.macros[0].targets[0].amount, 75);
+
+    CcPreset legacy;
+    const char* oldPreset = "[preset]\ntemplate=old\nv0=23\n";
+    CHECK(parseCcPreset(oldPreset, std::strlen(oldPreset), legacy));
+    CHECK_EQ(legacy.macroMask, 0);
+}
+
+TEST(cc_template_reverse_lookup_and_inverse_scaling) {
+    const char* ini =
+        "[slot.0]\nmode=cc\ncc=74\nmin=10\nmax=110\n"
+        "[slot.1]\nmode=nrpn\nnrpn_msb=1\nnrpn_lsb=2\nnrpn_14bit=1\nchannel=4\n"
+        "[slot.2]\nmode=rpn\nnrpn_msb=3\nnrpn_lsb=4\nchannel=16\n"
+        "[slot.3]\nmode=cc\ncc=74\nchannel=1\n";
+    CcTemplate t;
+    CHECK(parseCcTemplate(ini, std::strlen(ini), t));
+    t.ownerChannel = 2;
+    CHECK_EQ(findCcSlotByCc(t, 2, 74), 0);
+    CHECK_EQ(findCcSlotByCc(t, 0, 74), 3);
+    CHECK_EQ(findCcSlotByCc(t, 1, 74), -1);
+    CHECK_EQ(findCcSlotByNrpn(t, 3, false, 1, 2), 1);
+    CHECK_EQ(findCcSlotByNrpn(t, 15, true, 3, 4), 2);
+    CHECK_EQ(findCcSlotByNrpn(t, 3, true, 1, 2), -1);
+
+    const CcSlot& cc = t.slots[0];
+    CHECK_EQ(unscaleCcSlotValue(cc, scaleCcSlotValue(cc, 0)), 0);
+    CHECK_EQ(unscaleCcSlotValue(cc, scaleCcSlotValue(cc, 64)), 64);
+    CHECK_EQ(unscaleCcSlotValue(cc, scaleCcSlotValue(cc, 127)), 127);
+
+    CcSlot inverted;
+    inverted.min = 16383;
+    inverted.max = 0;
+    CHECK_EQ(unscaleCcSlotValue(inverted, 16383), 0);
+    CHECK_EQ(unscaleCcSlotValue(inverted, 0), 127);
+}
+
 TEST(cc_template_app_file_limits) {
     Harness h;
     App& a = *h.app;
@@ -2150,6 +2421,767 @@ TEST(cc_shipped_templates_parse_and_stay_on_the_wire_format) {
     std::printf("%d shipped .ccmap templates checked\n", files);
 }
 
+TEST(roland_ju06_uses_cc_without_sysex_dump) {
+    const std::string dir = findPatchesDir();
+    CHECK(!dir.empty());
+    if (dir.empty()) return;
+    std::ifstream in(dir + "/roland_ju06.ccmap", std::ios::binary);
+    CHECK(in.good());
+    if (!in) return;
+    std::stringstream ss;
+    ss << in.rdbuf();
+    const std::string text = ss.str();
+
+    CcTemplate tmpl;
+    CHECK(parseCcTemplate(text.c_str(), text.size(), tmpl));
+    CHECK(!tmpl.flags.autoDumpOnPc);
+    CHECK_EQ(tmpl.dumpHeaderLen, 0);
+    uint8_t request[24] = {};
+    CHECK_EQ(buildCcDumpRequest(tmpl, 0, request, sizeof(request)), 0);
+    for (uint8_t i = 0; i < tmpl.slotCount; ++i) {
+        CHECK(tmpl.slots[i].mode == CcSlotMode::Cc);
+        CHECK_EQ(tmpl.slots[i].rxMsgLen, 0);
+        CHECK_EQ(tmpl.slots[i].rxOffset, -1);
+    }
+    tmpl.ownerChannel = 0;
+    CHECK_EQ(findCcSlotByCc(tmpl, 0, 74), 8);
+}
+
+static std::string testAlphaBank() {
+    std::string bank;
+    for (int group = 0; group < 16; ++group) {
+        const uint8_t header[] = {0xF0, 0x41, 0x37, 5, 0x23, 0x20, 1, 0, uint8_t(group * 4)};
+        bank.append(reinterpret_cast<const char*>(header), sizeof(header));
+        for (int p = 0; p < 4; ++p) {
+            uint8_t tone[32] = {};
+            for (int j = 21; j <= 30; ++j) tone[j] = 62;
+            tone[21] = uint8_t((group * 4 + p) % 26);
+            tone[0] = 0xA3;
+            tone[5] = 0x80;  // b01=1, b02=0 -> DCO ENV MODE 2
+            tone[7] = uint8_t(group * 4 + p);
+            for (uint8_t b : tone) {
+                bank.push_back(char(b & 15));
+                bank.push_back(char(b >> 4));
+            }
+        }
+        bank.push_back(char(0xF7));
+    }
+    return bank;
+}
+
+static void dxChecksum(std::string& bank) {
+    unsigned sum = 0;
+    for (int i = 6; i < 4102; ++i) sum += uint8_t(bank[i]);
+    bank[4102] = char((0u - sum) & 127);
+}
+
+static std::string testDxBank() {
+    std::string bank(4104, '\0');
+    bank[0] = char(0xF0); bank[1] = 0x43; bank[2] = 5;
+    bank[3] = 9; bank[4] = 0x20; bank[4103] = char(0xF7);
+    for (int i = 0; i < 32; ++i)
+        bank.replace(6 + i * 128 + 118, 10, "VOICE     ");
+    const int v = 6 + 31 * 128;
+    bank[v + 11] = char(2 | (3 << 2));
+    bank[v + 12] = char(5 | (10 << 3));
+    bank[v + 13] = char(2 | (6 << 2));
+    bank[v + 15] = char(1 | (17 << 1));
+    bank[v + 110] = 23;
+    bank[v + 111] = 13;
+    bank[v + 116] = char(1 | (4 << 1) | (6 << 4));
+    dxChecksum(bank);
+    return bank;
+}
+
+static bool readTestMap(const char* name, CcTemplate& t) {
+    const std::string dir = findPatchesDir();
+    if (dir.empty()) return false;
+    std::ifstream in(dir + "/" + name + ".ccmap", std::ios::binary);
+    if (!in) return false;
+    std::stringstream s;
+    s << in.rdbuf();
+    const std::string text = s.str();
+    return parseCcTemplate(text.data(), text.size(), t);
+}
+
+TEST(cc_packed_bank_decoding_and_validation) {
+    CcTemplate t;
+    CHECK(readTestMap("alpha_juno", t));
+    std::string bank = testAlphaBank();
+    char names[64][kCcStemCap] = {};
+    CHECK_EQ(indexCcSysExBank(t, reinterpret_cast<const uint8_t*>(bank.data()), bank.size(),
+                              names[0], sizeof(names[0]), 64), 64);
+    CHECK_STR(names[0], "A");
+    CHECK_STR(names[63], "L");
+    CHECK(applyCcSysExBankPatch(t, reinterpret_cast<const uint8_t*>(bank.data()), bank.size(), 63));
+    CHECK_EQ(t.values[21], 63);
+    CHECK_EQ(scaleCcSlotValue(t.slots[5], t.values[5]), 2);
+    CHECK_EQ(scaleCcSlotValue(t.slots[18], t.values[18]), 10);
+    CHECK_EQ(scaleCcSlotValue(t.slots[25], t.values[25]), 3);
+    uint8_t bulk[163] = {};
+    CHECK_EQ(buildCcBankBulkMessage(t, reinterpret_cast<const uint8_t*>(bank.data()),
+                                    bank.size(), 63, 2, bulk, sizeof(bulk)), 44);
+    CHECK_EQ(bulk[3], 2);
+    CHECK_EQ(bulk[23], 63);
+    CHECK_EQ(bulk[43], 0xF7);
+    t.slots[21].flags |= 1;
+    CHECK_EQ(buildCcBankBulkMessage(t, reinterpret_cast<const uint8_t*>(bank.data()),
+                                    bank.size(), 63, 2, bulk, sizeof(bulk)), 0);
+    t.slots[21].flags &= ~1;
+    const uint8_t old = t.values[21];
+    std::string padded = bank;
+    padded.insert(266, 5000, '\0');
+    const uint8_t companion[] = {0xF0, 0x41, 0x37, 5, 0x23, 0x30, 1, 0xF7};
+    padded.append(reinterpret_cast<const char*>(companion), sizeof(companion));
+    padded.append(4, '\0');
+    CHECK_EQ(indexCcSysExBank(t, reinterpret_cast<const uint8_t*>(padded.data()), padded.size(),
+                              nullptr, 0, 0), 64);
+    CHECK(applyCcSysExBankPatch(t, reinterpret_cast<const uint8_t*>(padded.data()), padded.size(), 63));
+    uint8_t compact[kCcBankCacheBytes];
+    CHECK_EQ(compactCcSysExBank(t, reinterpret_cast<const uint8_t*>(padded.data()), padded.size(),
+                                compact, sizeof(compact)), bank.size());
+    CHECK(std::memcmp(compact, bank.data(), bank.size()) == 0);
+    padded[266] = 1;
+    CHECK_EQ(indexCcSysExBank(t, reinterpret_cast<const uint8_t*>(padded.data()), padded.size(),
+                              nullptr, 0, 0), 64);
+    padded[266] = 0;
+    padded.append("\xF7\xF7\xF7\x00", 4);
+    padded.append("\xF0\x41\x37\x00", 4);
+    CHECK_EQ(indexCcSysExBank(t, reinterpret_cast<const uint8_t*>(padded.data()), padded.size(),
+                              names[0], sizeof(names[0]), 64), 64);
+    CHECK_STR(names[63], "L");
+    CHECK_EQ(compactCcSysExBank(t, reinterpret_cast<const uint8_t*>(padded.data()), padded.size(),
+                                compact, sizeof(compact)), bank.size());
+    CHECK(std::memcmp(compact, bank.data(), bank.size()) == 0);
+    padded.pop_back();
+    padded.pop_back();
+    padded.pop_back();
+    padded.pop_back();
+    padded.push_back(char(0xF0));  // a truncated packet is not padding
+    CHECK_EQ(indexCcSysExBank(t, reinterpret_cast<const uint8_t*>(padded.data()), padded.size(),
+                              nullptr, 0, 0), 0);
+    bank[266 + 8] = 0;  // duplicate program group
+    CHECK(!applyCcSysExBankPatch(t, reinterpret_cast<const uint8_t*>(bank.data()), bank.size(), 0));
+    CHECK_EQ(t.values[21], old);
+
+    CHECK(readTestMap("minidexed", t));
+    bank = testDxBank();
+    CHECK_EQ(indexCcSysExBank(t, reinterpret_cast<const uint8_t*>(bank.data()), bank.size(),
+                              names[0], sizeof(names[0]), 64), 32);
+    CHECK_STR(names[31], "VOICE");
+    CHECK(applyCcSysExBankPatch(t, reinterpret_cast<const uint8_t*>(bank.data()), bank.size(), 31));
+    CHECK_EQ(buildCcBankBulkMessage(t, reinterpret_cast<const uint8_t*>(bank.data()),
+                                    bank.size(), 31, 0, bulk, sizeof(bulk)), 163);
+    CHECK_EQ(bulk[2], 0);
+    CHECK_EQ(bulk[134 + 6], 23);
+    unsigned sum = 0;
+    for (int i = 6; i <= 161; ++i) sum += bulk[i];
+    CHECK_EQ(sum & 127u, 0u);
+    CHECK_EQ(bulk[162], 0xF7);
+    CHECK_EQ(buildCcBankBulkMessage(t, reinterpret_cast<const uint8_t*>(bank.data()),
+                                    bank.size(), 31, 2, bulk, sizeof(bulk)), 0);
+    CHECK_EQ(scaleCcSlotValue(t.slots[0], t.values[0]), 23);
+    CHECK_EQ(scaleCcSlotValue(t.slots[1], t.values[1]), 5);
+    for (int i = 0; i < t.slotCount; ++i) {
+        if (!t.slots[i].valid) continue;
+        if (t.slots[i].rxOffset == 17) CHECK_EQ(scaleCcSlotValue(t.slots[i], t.values[i]), 2);
+        if (t.slots[i].rxOffset == 18) CHECK_EQ(scaleCcSlotValue(t.slots[i], t.values[i]), 3);
+        if (t.slots[i].rxOffset == 26) CHECK_EQ(scaleCcSlotValue(t.slots[i], t.values[i]), 10);
+    }
+    const uint8_t before = t.values[0];
+    bank[6] = 1;  // checksum no longer matches
+    CHECK(!applyCcSysExBankPatch(t, reinterpret_cast<const uint8_t*>(bank.data()), bank.size(), 31));
+    CHECK_EQ(t.values[0], before);
+    dxChecksum(bank);
+    bank[6 + 31 * 128 + 16] = 127;  // invalid operator fine
+    dxChecksum(bank);
+    CHECK(!applyCcSysExBankPatch(t, reinterpret_cast<const uint8_t*>(bank.data()), bank.size(), 31));
+    CHECK_EQ(t.values[0], before);
+}
+
+TEST(cc_bank_browser_scrolling_and_recall) {
+    Harness h;
+    App& a = *h.app;
+    IStorage& fs = *a.hal().storage;
+    fs.mkdir("Patches"); fs.mkdir("Patches/MIDI"); fs.mkdir("Patches/MIDI/alpha_juno");
+    const std::string dir = findPatchesDir();
+    CHECK(!dir.empty());
+    if (dir.empty()) return;
+    std::ifstream in(dir + "/alpha_juno.ccmap", std::ios::binary);
+    CHECK(in.good());
+    if (!in) return;
+    std::stringstream text;
+    text << in.rdbuf();
+    writeText(fs, "Patches/MIDI/alpha_juno.ccmap", text.str());
+    writeText(fs, "Patches/MIDI/alpha_juno/Bank.syx", testAlphaBank());
+    a.setCurrentInstrument(kFirstMidiInstrument);
+    a.cfg.midiOut = 1;
+    CHECK(a.loadCcTemplateForInstrument("alpha_juno"));
+    h.tap(btn::InstrParams); h.tap(btn::InstrParams);
+    h.midi.sent.clear();
+    const uint8_t before = gCcTemplate.values[21];
+    h.tap(btn::Down);
+    CHECK_EQ(gCcTemplate.values[21], before);
+    CHECK(h.midi.sent.empty());
+    CHECK(h.disp.lastHasText("[Bank]"));
+    h.tap(btn::F8);
+    h.tap(btn::InstrParams);
+    CHECK(h.disp.lastHasText("[Bank]"));
+    h.tap(btn::F2);
+    CHECK_EQ(gCcTemplate.values[21], 0);
+    CHECK(h.disp.lastHasExactText("1/64"));
+    bool backInList = false;
+    for (const auto& line : h.disp.last)
+        if ((line.compare(0, 10, "GLYPHS 14 ") == 0 ||
+             line.compare(0, 8, "TEXT 14 ") == 0) &&
+            line.find("\"Back\"") != std::string::npos) backInList = true;
+    CHECK(backInList);
+    h.tap(btn::Down);
+    CHECK_EQ(gCcTemplate.values[21], 1);
+    h.down(btn::Shift); h.tap(btn::Down); h.up(btn::Shift);
+    CHECK_EQ(gCcTemplate.values[21], 1);
+    h.enc(62);
+    CHECK_EQ(gCcTemplate.values[21], 63);
+    CHECK(h.disp.lastHasExactText("L"));
+    CHECK(h.disp.lastHasExactText("64/64"));
+    h.tap(btn::F4);
+    CHECK(a.ui.kb.isOpen());
+    CHECK_STR(a.ui.kb.text(), "L");
+    h.tap(btn::F7);
+    h.enc(-64);
+    h.tap(btn::EncPush);
+    CHECK(h.disp.lastHasText("[Bank]"));
+    h.tap(btn::F2);
+    h.tap(btn::Down);
+    h.tap(btn::F4);
+    CHECK_STR(a.ui.kb.text(), "B");
+    a.ui.kb.setTextForTest("bad/name");
+    h.tap(btn::F8);
+    CHECK_STR(a.ui.notice(), "Preset save failed");
+    h.tap(btn::F4);
+    CHECK_STR(a.ui.kb.text(), "B");
+    h.tap(btn::F8);
+    CHECK(fs.exists("Patches/MIDI/alpha_juno/B.ccpre"));
+    CHECK(h.disp.lastHasExactText("2/64"));
+    h.tap(btn::Down);
+    CHECK_EQ(gCcTemplate.values[21], 2);
+    CHECK(h.disp.lastHasExactText("3/64"));
+    gCcTemplate.values[21] = 50;
+    CHECK(a.loadCcPreset("B"));
+    CHECK_EQ(gCcTemplate.values[21], 1);
+    h.run(1000);
+    CHECK(a.loadCcBankPatch("Bank", 0));
+    std::string changed = testAlphaBank();
+    changed[9] = 0x10;  // file changed after it was indexed
+    writeText(fs, "Patches/MIDI/alpha_juno/Bank.syx", changed);
+    CHECK(a.loadCcBankPatch("Bank", 1));  // Save As kept the bank snapshot
+    h.run(1000);
+    a.closeCcBank();
+    h.midi.sent.clear();
+    CHECK(!a.loadCcBankPatch("Bank", 1));
+    h.run(200);
+    CHECK(h.midi.sent.empty());
+    writeText(fs, "Patches/MIDI/alpha_juno/Bank.syx", testAlphaBank());
+    CHECK(a.saveCcPreset("bank"));
+    CHECK_EQ(a.indexCcBankPatches("BANK", nullptr, 0, 0), 0);
+    h.tap(btn::F1);
+    CHECK(h.disp.lastHasText("alpha_juno"));
+}
+
+TEST(cc_bank_scan_uses_directory_sizes) {
+    Harness h;
+    App& a = *h.app;
+    IStorage& fs = *a.hal().storage;
+    fs.mkdir("Patches"); fs.mkdir("Patches/MIDI"); fs.mkdir("Patches/MIDI/alpha_juno");
+    const std::string dir = findPatchesDir();
+    CHECK(!dir.empty());
+    if (dir.empty()) return;
+    std::ifstream in(dir + "/alpha_juno.ccmap", std::ios::binary);
+    CHECK(in.good());
+    if (!in) return;
+    std::stringstream text;
+    text << in.rdbuf();
+    writeText(fs, "Patches/MIDI/alpha_juno.ccmap", text.str());
+    writeText(fs, "Patches/MIDI/alpha_juno/Ashort.syx", std::string(512, 'x'));
+    writeText(fs, "Patches/MIDI/alpha_juno/Bad.syx", std::string(513, 'x'));
+    writeText(fs, "Patches/MIDI/alpha_juno/Mduplicate.syx", std::string(600, 'x'));
+    writeText(fs, "Patches/MIDI/alpha_juno/Mduplicate.ccpre",
+              "[preset]\ntemplate=alpha_juno\n");
+    writeText(fs, "Patches/MIDI/alpha_juno/Zbank.syx", testAlphaBank());
+    a.setCurrentInstrument(kFirstMidiInstrument);
+    CHECK(a.loadCcTemplateForInstrument("alpha_juno"));
+    h.tap(btn::InstrParams);
+    const int opens = h.fs.opens;
+    h.tap(btn::InstrParams);
+    CHECK_EQ(h.fs.opens, opens);
+    CHECK(h.disp.lastHasExactText("Ashort"));
+    CHECK(h.disp.lastHasExactText("[Bad]"));
+    CHECK(h.disp.lastHasExactText("Mduplicate"));
+    CHECK(h.disp.lastHasExactText("[Zbank]"));
+    for (int i = 0; i < 40; ++i) {
+        char path[80];
+        std::snprintf(path, sizeof(path), "Patches/MIDI/alpha_juno/X%02d.syx", i);
+        writeText(fs, path, std::string(513, 'x'));
+    }
+    h.tap(btn::F1);
+    const int beforeScan = h.fs.opens;
+    h.tap(btn::F1);
+    CHECK_EQ(h.fs.opens, beforeScan);
+    h.down(btn::Shift); h.tap(btn::Down); h.tap(btn::Down); h.up(btn::Shift);
+    h.tap(btn::F2);
+    CHECK_STR(a.ui.notice(), "Bank open failed");
+    gCcTemplate.flags.bankFormat = uint8_t(CcBankFormat::None);
+    h.tap(btn::F1); h.tap(btn::F1);
+    CHECK(h.disp.lastHasExactText("Bad"));
+    CHECK(!h.disp.lastHasExactText("[Bad]"));
+}
+
+TEST(cc_delta_recall_preserves_explicit_and_interrupted_refreshes) {
+    Harness h;
+    App& a = *h.app;
+    IStorage& fs = *a.hal().storage;
+    fs.mkdir("Patches"); fs.mkdir("Patches/MIDI"); fs.mkdir("Patches/MIDI/delta");
+    writeText(fs, "Patches/MIDI/delta.ccmap",
+              "[slot.0]\nlabel=A\nmode=cc\ncc=10\n"
+              "[slot.1]\nlabel=B\nmode=cc\ncc=11\n"
+              "[slot.2]\nlabel=C\nmode=cc\ncc=12\n");
+    writeText(fs, "Patches/MIDI/delta/A.ccpre", "[preset]\ntemplate=delta\nv0=10\nv1=20\nv2=30\n");
+    writeText(fs, "Patches/MIDI/delta/B.ccpre", "[preset]\ntemplate=delta\nv0=10\nv1=45\nv2=30\n");
+    writeText(fs, "Patches/MIDI/delta/C.ccpre", "[preset]\ntemplate=delta\nv0=50\nv1=60\nv2=70\n");
+    a.setCurrentInstrument(kFirstMidiInstrument);
+    a.cfg.midiOut = 1;
+    CHECK(a.loadCcTemplateForInstrument("delta"));
+    auto drain = [&] { for (int i = 0; i < 250; ++i) a.tickCcRecall(); };
+    CHECK(a.loadCcPreset("A"));
+    drain();
+    a.seq.play(0);
+    h.midi.sent.clear();
+    CHECK(a.loadCcPreset("B", false));
+    drain();
+    CHECK((h.midi.sent == std::vector<uint8_t>{0xB0, 11, 45}));
+    h.midi.sent.clear();
+    CHECK(a.loadCcPreset("B"));
+    drain();
+    CHECK((h.midi.sent == std::vector<uint8_t>{0xB0, 10, 10, 0xB0, 11, 45, 0xB0, 12, 30}));
+    h.midi.sent.clear();
+    CHECK(a.loadCcPreset("C", false));
+    a.tickCcRecall();
+    h.midi.sent.clear();
+    CHECK(a.loadCcPreset("A", false));
+    drain();
+    CHECK((h.midi.sent == std::vector<uint8_t>{0xB0, 10, 10, 0xB0, 11, 20, 0xB0, 12, 30}));
+    h.midi.sent.clear();
+    CHECK(a.loadCcInitDefaults());
+    drain();
+    CHECK_EQ(h.midi.sent.size(), 9u);
+    h.midi.rejectTransactions = true;
+    CHECK(a.loadCcPreset("B", false));
+    drain();
+    CHECK_STR(a.ui.notice(), "MIDI recall failed");
+    h.midi.rejectTransactions = false;
+    h.midi.sent.clear();
+    CHECK(a.loadCcPreset("B", false));
+    drain();
+    CHECK_EQ(h.midi.sent.size(), 9u);
+    h.midi.sent.clear();
+    a.cfg.midiOut = 2;
+    CHECK(a.loadCcPreset("B", false));
+    drain();
+    CHECK_EQ(h.midi.sent.size(), 9u);
+}
+
+TEST(cc_bank_delta_recall_during_playback) {
+    Harness h;
+    App& a = *h.app;
+    IStorage& fs = *a.hal().storage;
+    fs.mkdir("Patches"); fs.mkdir("Patches/MIDI"); fs.mkdir("Patches/MIDI/alpha_juno");
+    const std::string dir = findPatchesDir();
+    CHECK(!dir.empty());
+    if (dir.empty()) return;
+    std::ifstream in(dir + "/alpha_juno.ccmap", std::ios::binary);
+    CHECK(in.good());
+    if (!in) return;
+    std::stringstream text;
+    text << in.rdbuf();
+    writeText(fs, "Patches/MIDI/alpha_juno.ccmap", text.str());
+    writeText(fs, "Patches/MIDI/alpha_juno/Bank.syx", testAlphaBank());
+    a.setCurrentInstrument(kFirstMidiInstrument);
+    a.cfg.midiOut = 1;
+    CHECK(a.loadCcTemplateForInstrument("alpha_juno"));
+    char names[64][kCcStemCap] = {};
+    CHECK_EQ(a.indexCcBankPatches("Bank", names[0], sizeof(names[0]), 64), 64);
+    CHECK(a.loadCcBankPatch("Bank", 0));
+    h.run(1000);
+    h.midi.sent.clear();
+    a.seq.play(0);
+    CHECK(a.loadCcBankPatch("Bank", 1, false));
+    for (int i = 0; i < 250; ++i) a.tickCcRecall();
+    const std::vector<uint8_t> cutoff = {0xF0, 0x41, 0x36, 0, 0x23, 0x20, 1, 0x10, 1, 0xF7};
+    CHECK(h.midi.sent == cutoff);
+}
+
+TEST(cc_preset_scroll_sends_only_changed_values) {
+    Harness h;
+    App& a = *h.app;
+    IStorage& fs = *a.hal().storage;
+    fs.mkdir("Patches"); fs.mkdir("Patches/MIDI"); fs.mkdir("Patches/MIDI/delta");
+    writeText(fs, "Patches/MIDI/delta.ccmap",
+              "[slot.0]\nlabel=A\nmode=cc\ncc=10\n"
+              "[slot.1]\nlabel=B\nmode=cc\ncc=11\n");
+    writeText(fs, "Patches/MIDI/delta/A.ccpre", "[preset]\ntemplate=delta\nv0=10\nv1=20\n");
+    writeText(fs, "Patches/MIDI/delta/B.ccpre", "[preset]\ntemplate=delta\nv0=10\nv1=45\n");
+    a.setCurrentInstrument(kFirstMidiInstrument);
+    a.cfg.midiOut = 1;
+    CHECK(a.loadCcTemplateForInstrument("delta"));
+    h.tap(btn::InstrParams); h.tap(btn::InstrParams);
+    h.tap(btn::Down);
+    h.run(200);
+    a.seq.play(0);
+    h.midi.sent.clear();
+    h.tap(btn::Down);
+    h.run(200);
+    CHECK((h.midi.sent == std::vector<uint8_t>{0xB0, 11, 45}));
+    h.midi.sent.clear();
+    h.tap(btn::F2);
+    h.run(200);
+    CHECK((h.midi.sent == std::vector<uint8_t>{0xB0, 10, 10, 0xB0, 11, 45}));
+}
+
+TEST(cc_bank_snapshot_bulk_recall_and_fallback) {
+    Harness h;
+    App& a = *h.app;
+    h.fs.mkdir("Patches"); h.fs.mkdir("Patches/MIDI"); h.fs.mkdir("Patches/MIDI/alpha_juno");
+    const std::string dir = findPatchesDir();
+    CHECK(!dir.empty());
+    if (dir.empty()) return;
+    std::ifstream in(dir + "/alpha_juno.ccmap", std::ios::binary);
+    CHECK(in.good());
+    if (!in) return;
+    std::stringstream text;
+    text << in.rdbuf();
+    writeText(h.fs, "Patches/MIDI/alpha_juno.ccmap", text.str());
+    writeText(h.fs, "Patches/MIDI/alpha_juno/Bank.syx", testAlphaBank());
+    a.setCurrentInstrument(kFirstMidiInstrument);
+    a.cfg.midiOut = 1;
+    CHECK(a.loadCcTemplateForInstrument("alpha_juno"));
+    char names[64][kCcStemCap];
+    CHECK_EQ(a.indexCcBankPatches("Bank", names[0], sizeof(names[0]), 64), 64);
+    const int opens = h.fs.opens;
+    std::memset(a.mem().scratch, 0xA5, a.mem().scratchBytes);
+    std::string damaged = testAlphaBank();
+    damaged[9] = 0x10;
+    h.fs.addFile("Patches/MIDI/alpha_juno/Bank.syx",
+                 std::vector<uint8_t>(damaged.begin(), damaged.end()));
+    h.midi.transactions.clear();
+    CHECK(a.loadCcBankPatch("Bank", 0));
+    CHECK(a.loadCcBankPatch("Bank", 1));
+    CHECK_EQ(h.fs.opens, opens);
+    CHECK_EQ(gCcTemplate.values[21], 1);
+    h.run(100);
+    CHECK_EQ(h.midi.transactions.size(), size_t(1));
+    if (h.midi.transactions.size() == 1) {
+        CHECK_EQ(h.midi.transactions[0].size(), size_t(44));
+        CHECK_EQ(h.midi.transactions[0][23], 1);
+    }
+
+    h.midi.transactions.clear();
+    CHECK(a.loadCcBankPatch("Bank", 2));
+    a.cfg.ccIn = 1;
+    for (uint8_t b : {0xF0, 0x41, 0x36, 0x00, 0x23, 0x20, 0x01, 0x10, 99, 0xF7})
+        h.midi.in.push_back(b);
+    h.run(10);
+    CHECK_EQ(gCcTemplate.values[21], 99);
+    h.run(100);
+    CHECK(h.midi.transactions.empty());
+    CHECK_STR(a.ui.notice(), "MIDI recall interrupted");
+
+    a.seq.play(0);
+    CHECK(a.seq.isPlaying());
+    CHECK(a.loadCcBankPatch("Bank", 2));
+    h.run(100);
+    CHECK(!h.midi.transactions.empty());
+    for (const auto& packet : h.midi.transactions) CHECK_EQ(packet.size(), size_t(10));
+    a.seq.stop();
+
+    h.midi.transactions.clear();
+    h.midi.rejectTransactions = true;
+    CHECK(a.loadCcBankPatch("Bank", 3));
+    h.run(100);
+    CHECK_STR(a.ui.notice(), "MIDI recall failed");
+    CHECK(h.midi.transactions.empty());
+    h.midi.rejectTransactions = false;
+    CHECK(!a.exportAudio(App::ExportKind::Pattern, "missing/folder", nullptr, true));
+    CHECK(!a.loadCcBankPatch("Bank", 4));
+}
+
+TEST(cc_bank_recall_skips_parameters_absent_from_bank) {
+    Harness h;
+    App& a = *h.app;
+    IStorage& fs = *a.hal().storage;
+    fs.mkdir("Patches"); fs.mkdir("Patches/MIDI"); fs.mkdir("Patches/MIDI/minidexed");
+    const std::string dir = findPatchesDir();
+    CHECK(!dir.empty());
+    if (dir.empty()) return;
+    std::ifstream in(dir + "/minidexed.ccmap", std::ios::binary);
+    CHECK(in.good());
+    if (!in) return;
+    std::stringstream text;
+    text << in.rdbuf();
+    writeText(fs, "Patches/MIDI/minidexed.ccmap", text.str());
+    writeText(fs, "Patches/MIDI/minidexed/Bank.syx", testDxBank());
+    a.setCurrentInstrument(kFirstMidiInstrument + 2);
+    a.cfg.midiOut = 1;
+    CHECK(a.loadCcTemplateForInstrument("minidexed"));
+    CHECK(a.loadCcBankPatch("Bank", 31));
+    h.run(2000);
+    CHECK(!h.midi.sent.empty());
+    for (uint8_t b : h.midi.sent)
+        CHECK(b < 0x80 || b == 0xF0 || b == 0xF7);
+    for (const auto& packet : h.midi.transactions) CHECK_EQ(packet.size(), size_t(7));
+}
+
+TEST(cc_dx_bank_bulk_recall_on_matching_channel) {
+    Harness h;
+    App& a = *h.app;
+    h.fs.mkdir("Patches"); h.fs.mkdir("Patches/MIDI"); h.fs.mkdir("Patches/MIDI/minidexed");
+    const std::string dir = findPatchesDir();
+    CHECK(!dir.empty());
+    if (dir.empty()) return;
+    std::ifstream in(dir + "/minidexed.ccmap", std::ios::binary);
+    CHECK(in.good());
+    if (!in) return;
+    std::stringstream text;
+    text << in.rdbuf();
+    writeText(h.fs, "Patches/MIDI/minidexed.ccmap", text.str());
+    writeText(h.fs, "Patches/MIDI/minidexed/Bank.syx", testDxBank());
+    a.setCurrentInstrument(kFirstMidiInstrument);
+    a.cfg.midiOut = 1;
+    CHECK(a.loadCcTemplateForInstrument("minidexed"));
+    h.midi.transactions.clear();
+    CHECK(a.loadCcBankPatch("Bank", 31));
+    h.run(100);
+    CHECK_EQ(h.midi.transactions.size(), size_t(1));
+    if (h.midi.transactions.size() == 1) {
+        const auto& packet = h.midi.transactions[0];
+        CHECK_EQ(packet.size(), size_t(163));
+        if (packet.size() == 163) {
+            CHECK_EQ(packet[2], 0);
+            CHECK_EQ(packet[140], 23);
+            unsigned sum = 0;
+            for (int i = 6; i <= 161; ++i) sum += packet[i];
+            CHECK_EQ(sum & 127u, 0u);
+            CHECK_EQ(packet[162], 0xF7);
+        }
+    }
+}
+
+TEST(cc_native_syx_bulk_preset_browser_and_recall) {
+    Harness h;
+    App& a = *h.app;
+    IStorage& fs = *a.hal().storage;
+    fs.mkdir("Patches");
+    fs.mkdir("Patches/MIDI");
+    fs.mkdir("Patches/MIDI/alpha_juno");
+    const std::string dir = findPatchesDir();
+    CHECK(!dir.empty());
+    if (dir.empty()) return;
+    std::ifstream in(dir + "/alpha_juno.ccmap", std::ios::binary);
+    CHECK(in.good());
+    if (!in) return;
+    std::stringstream ss;
+    ss << in.rdbuf();
+    writeText(fs, "Patches/MIDI/alpha_juno.ccmap", ss.str());
+
+    std::string syx(54, '\0');
+    syx[0] = char(0xF0);
+    syx[1] = char(0x41);
+    syx[2] = char(0x35);
+    syx[4] = char(0x23);
+    syx[5] = char(0x20);
+    syx[6] = char(0x01);
+    syx[23] = char(96);
+    syx[53] = char(0xF7);
+    writeText(fs, "Patches/MIDI/alpha_juno/Alpha.SYX", syx);
+    writeText(fs, "Patches/MIDI/alpha_juno/INIT.syx", syx);
+    writeText(fs, "Patches/MIDI/alpha_juno/dupe.syx", syx);
+    writeText(fs, "Patches/MIDI/alpha_juno/Zulu.syx", syx);
+    a.setCurrentInstrument(kFirstMidiInstrument + 2);
+    a.cfg.midiOut = 1;
+    CHECK(a.loadCcTemplateForInstrument("alpha_juno"));
+    gCcTemplate.values[21] = 45;
+    CHECK(a.saveCcPreset("DuPe"));
+    CHECK(a.ccPresetExists("init"));
+    CHECK(a.ccPresetExists("ALPHA"));
+    CHECK(a.ccPresetExists("DUPE"));
+
+    h.tap(btn::InstrParams);
+    h.tap(btn::InstrParams);
+    CHECK(h.disp.lastHasText("INIT"));
+    CHECK(h.disp.lastHasText("Alpha"));
+    CHECK(h.disp.lastHasText("DuPe"));
+    CHECK(h.disp.lastHasText("Zulu"));
+    h.tap(btn::Down);
+    h.tap(btn::F2);
+    CHECK_EQ(gCcTemplate.values[21], 96);
+    h.run(1200);
+    const std::vector<uint8_t> cutoff = {0xF0, 0x41, 0x36, 0x02, 0x23,
+                                         0x20, 0x01, 0x10, 96, 0xF7};
+    CHECK(std::search(h.midi.sent.begin(), h.midi.sent.end(), cutoff.begin(), cutoff.end()) != h.midi.sent.end());
+    h.tap(btn::Down);
+    h.tap(btn::F2);
+    CHECK_EQ(gCcTemplate.values[21], 45);   // .ccpre wins, despite differing case
+    h.tap(btn::Down);
+    CHECK_EQ(instrScreen(h).presetSel(), 3);
+    h.tap(btn::Down);
+    CHECK_EQ(instrScreen(h).presetSel(), 3);  // no duplicate dupe or INIT
+
+    CHECK(a.loadCcPreset("alpha"));
+    h.run(1200);
+    h.midi.sent.clear();
+    CHECK(a.loadCcPreset("alpha"));          // matching values still trigger recall
+    h.run(1200);
+    CHECK(!h.midi.sent.empty());
+}
+
+TEST(cc_native_syx_parameter_import_and_unmatched_rejection) {
+    Harness h;
+    App& a = *h.app;
+    IStorage& fs = *a.hal().storage;
+    fs.mkdir("Patches");
+    fs.mkdir("Patches/MIDI");
+    fs.mkdir("Patches/MIDI/hybrid");
+    writeText(fs, "Patches/MIDI/hybrid.ccmap",
+              "[slot.0]\nlabel=Cutoff\nmode=cc\ncc=74\n"
+              "rx_msg=F0 7D ch 01 vv F7\n"
+              "[slot.1]\nlabel=Other\nmode=sysex\nmsg=F0 7D ch 02 vv F7\n");
+    a.setCurrentInstrument(kFirstMidiInstrument + 2);
+    a.cfg.midiOut = 1;
+    CHECK(a.loadCcTemplateForInstrument("hybrid"));
+    const uint8_t input[] = {0x00, 0xF0, 0x7D, 0x05, 0x01, 0x64, 0xF7,
+                             0xF0, 0x7D, 0x06, 0x02, 0x32, 0xF7};
+    writeText(fs, "Patches/MIDI/hybrid/Multi.syx",
+              std::string(reinterpret_cast<const char*>(input), sizeof(input)));
+    CHECK(a.loadCcPreset("multi"));
+    CHECK_EQ(gCcTemplate.values[0], 100);
+    CHECK_EQ(gCcTemplate.values[1], 50);
+    h.run(200);
+    const std::vector<uint8_t> expected = {0xB2, 74, 100, 0xF0, 0x7D, 0x02, 0x02, 50, 0xF7};
+    CHECK(h.midi.sent == expected);
+
+    const uint8_t unrelated[] = {0xF0, 0x7D, 0x00, 0x03, 0x55, 0xF7};
+    writeText(fs, "Patches/MIDI/hybrid/Other.syx",
+              std::string(reinterpret_cast<const char*>(unrelated), sizeof(unrelated)));
+    writeText(fs, "Patches/MIDI/hybrid/Broken.syx", std::string("\xF0\x7D\x00", 3));
+    h.midi.sent.clear();
+    CHECK(!a.loadCcPreset("Other"));
+    CHECK(!a.loadCcPreset("Broken"));
+    h.run(200);
+    CHECK(h.midi.sent.empty());
+    CHECK_EQ(gCcTemplate.values[0], 100);
+    CHECK_EQ(gCcTemplate.values[1], 50);
+
+    h.tap(btn::InstrParams);
+    h.tap(btn::InstrParams);
+    h.tap(btn::Down);  // Broken
+    h.tap(btn::F2);
+    CHECK_STR(a.ui.notice(), "Preset load failed");
+}
+
+TEST(cc_preset_scroll_auto_loads_and_shift_scroll_moves_silently) {
+    Harness h;
+    App& a = *h.app;
+    IStorage& fs = *a.hal().storage;
+    fs.mkdir("Patches");
+    fs.mkdir("Patches/MIDI");
+    fs.mkdir("Patches/MIDI/scroll_test");
+    writeText(fs, "Patches/MIDI/scroll_test.ccmap",
+              "[slot.0]\nlabel=Cutoff\nmode=cc\ncc=74\ndefault=20\n"
+              "rx_msg=F0 7D ch 01 vv F7\n"
+              "[macro.0]\nlabel=Macro\ndefault=35\ntarget0=0:100\n");
+    writeText(fs, "Patches/MIDI/scroll_test/PatchA.ccpre",
+              "[preset]\ntemplate=scroll_test\nv0=80\n");
+    writeText(fs, "Patches/MIDI/scroll_test/PatchB.ccpre",
+              "[preset]\ntemplate=scroll_test\nv0=115\n");
+    const uint8_t syx[] = {0xF0, 0x7D, 0, 1, 110, 0xF7};
+    writeText(fs, "Patches/MIDI/scroll_test/PatchC.syx",
+              std::string(reinterpret_cast<const char*>(syx), sizeof(syx)));
+    a.setCurrentInstrument(kFirstMidiInstrument);
+    CHECK(a.loadCcTemplateForInstrument("scroll_test"));
+    a.cfg.midiOut = 1;
+    h.tap(btn::InstrParams);
+    h.tap(btn::InstrParams);
+
+    CHECK(a.ui.bar.label[1].enabled);  // INIT loads even without an INIT file.
+    gCcTemplate.values[0] = 50;
+    gCcTemplate.macroValues[0] = 90;
+    h.midi.sent.clear();
+    h.tap(btn::F2);
+    h.run(100);
+    CHECK_EQ(gCcTemplate.values[0], 20);
+    CHECK_EQ(gCcTemplate.macroValues[0], 35);
+    CHECK((h.midi.sent == std::vector<uint8_t>{0xB0, 74, 20}));
+
+    h.tap(btn::Down);
+    CHECK_EQ(gCcTemplate.values[0], 80);
+    h.run(100);
+    h.midi.sent.clear();
+    h.down(btn::Shift);
+    h.tap(btn::Down);
+    h.up(btn::Shift);
+    CHECK_EQ(instrScreen(h).presetSel(), 2);
+    CHECK_EQ(gCcTemplate.values[0], 80);
+    CHECK(h.midi.sent.empty());
+    h.tap(btn::F3);
+    gCcTemplate.values[0] = 0;
+    CHECK(a.loadCcPreset("PatchB"));
+    CHECK_EQ(gCcTemplate.values[0], 80);  // shift-selected target was overwritten
+    h.run(100);
+
+    h.tap(btn::Up);
+    CHECK_EQ(gCcTemplate.values[0], 80);
+    h.tap(btn::Up);
+    CHECK_EQ(gCcTemplate.values[0], 20);
+    h.enc(3);
+    CHECK_EQ(instrScreen(h).presetSel(), 3);
+    CHECK_EQ(gCcTemplate.values[0], 110);  // encoder loads .syx
+    h.run(100);
+    h.midi.sent.clear();
+    h.enc(1);                             // already at the list boundary
+    CHECK(h.midi.sent.empty());
+    h.down(btn::Shift);
+    h.enc(-1);
+    h.up(btn::Shift);
+    CHECK_EQ(instrScreen(h).presetSel(), 2);
+    CHECK_EQ(gCcTemplate.values[0], 110);
+    CHECK(h.midi.sent.empty());
+}
+
+TEST(cc_preset_scroll_uses_existing_init_file) {
+    Harness h;
+    App& a = *h.app;
+    IStorage& fs = *a.hal().storage;
+    fs.mkdir("Patches");
+    fs.mkdir("Patches/MIDI");
+    fs.mkdir("Patches/MIDI/scroll_test");
+    writeText(fs, "Patches/MIDI/scroll_test.ccmap",
+              "[slot.0]\nlabel=Cutoff\nmode=cc\ncc=74\ndefault=20\n");
+    writeText(fs, "Patches/MIDI/scroll_test/INIT.ccpre",
+              "[preset]\ntemplate=scroll_test\nv0=73\n");
+    writeText(fs, "Patches/MIDI/scroll_test/Patch.ccpre",
+              "[preset]\ntemplate=scroll_test\nv0=80\n");
+    a.setCurrentInstrument(kFirstMidiInstrument);
+    CHECK(a.loadCcTemplateForInstrument("scroll_test"));
+    h.tap(btn::InstrParams);
+    h.tap(btn::InstrParams);
+    h.tap(btn::Down);
+    CHECK_EQ(gCcTemplate.values[0], 80);
+    h.tap(btn::Up);
+    CHECK_EQ(gCcTemplate.values[0], 73);
+    gCcTemplate.values[0] = 10;
+    h.tap(btn::F2);
+    CHECK_EQ(gCcTemplate.values[0], 73);
+}
+
 // ---- sparse templates, sequencer wire output, device rename semantics -------
 
 TEST(cc_field_slot_sparse_template_with_stock_defaults) {
@@ -2366,11 +3398,20 @@ TEST(cc_page2_soft_keys_and_dynamic_presets) {
     a.setCurrentInstrument(kFirstMidiInstrument);
     CHECK(a.loadCcTemplateForInstrument("alpha_juno"));
     h.tap(btn::InstrParams);
-    h.tap(btn::InstrParams);   // Page 2, Templates list
+    h.tap(btn::InstrParams);   // Page 2, Presets list
 
-    // Soft keys: F1 Presets, F2 Load, F3 Save, F4 Save As, F5 Prog -, F6 Prog +, F8 Back.
-    const char* const labels[8] = {"Presets", "Load", "Save", "Save As", "Prog -", "Prog +", "Panic", "Back"};
+    // Soft keys: F1 Templates, F2 Load, F3 Save, F4 Save As, F5 Prog -, F6 Prog +, F8 Back.
+    const char* const labels[8] = {"Templates", "Load", "Save", "Save As", "Prog -", "Prog +", "Panic", "Back"};
     for (int i = 0; i < 8; ++i) CHECK_EQ(std::strcmp(a.ui.bar.label[i].top, labels[i]), 0);
+
+    gCcTemplate.dumpReq[0] = 0xF0;
+    gCcTemplate.dumpReq[1] = 0xF7;
+    gCcTemplate.dumpReqLen = 2;
+    h.down(btn::Shift);
+    h.tap(btn::F2);
+    h.up(btn::Shift);
+    CHECK((h.midi.sent == std::vector<uint8_t>{0xF0, 0xF7}));
+    h.midi.sent.clear();
 
     // F7 sends MIDI Panic; F5 / F6 step the 2-byte Program Change.
     h.midi.sent.clear();
@@ -2405,7 +3446,6 @@ TEST(cc_page2_soft_keys_and_dynamic_presets) {
     };
 
     // INIT is pinned at index 0; F3 Save is disabled on INIT.
-    h.tap(btn::F1);   // column 0 -> Presets (INIT highlighted)
     CHECK_EQ(instrScreen(h).presetSel(), 0);
     CHECK(!a.ui.bar.label[2].enabled);   // F3 Save disabled on INIT
     CHECK(a.ui.bar.label[3].enabled);    // F4 Save As enabled
@@ -2696,10 +3736,8 @@ TEST(cc_page2_shift_jog_coarse_step) {
     a.setCurrentInstrument(kFirstMidiInstrument);
     CHECK(a.loadCcTemplateForInstrument("alpha_juno"));
     h.tap(btn::InstrParams);
-    h.tap(btn::InstrParams);   // enter Page 2 (Templates pane)
-    h.tap(btn::EncPush);       // load alpha_juno, switch to Groups pane
-    // EncPush (loadSelectedCol0Item) reloads the template and resets values to
-    // defaults, so set the live value after entering Page 2's parameter pane.
+    h.tap(btn::InstrParams);   // enter Page 2 (Presets pane)
+    h.tap(btn::Right);         // switch to Groups pane
     gCcTemplate.values[0] = 20;
     h.enc(1);
     CHECK_EQ(gCcTemplate.values[0], 21u);
@@ -2729,8 +3767,8 @@ TEST(cc_page2_group_navigation) {
     a.setCurrentInstrument(kFirstMidiInstrument);
     CHECK(a.loadCcTemplateForInstrument("twogroup"));
     h.tap(btn::InstrParams);
-    h.tap(btn::InstrParams);   // enter Page 2 (Templates pane)
-    h.tap(btn::EncPush);       // load twogroup -> Groups pane, group 0
+    h.tap(btn::InstrParams);   // enter Page 2 (Presets pane)
+    h.tap(btn::Right);         // Groups pane, group 0
     CHECK_EQ(gCcTemplate.groupCount, 2u);
 
     h.tap(btn::Right);         // advance from group 0 (DCO) to group 1 (VCF)
@@ -3142,7 +4180,6 @@ v0=88
 
     h.tap(btn::InstrParams);
     h.tap(btn::InstrParams);   // Page 2
-    h.tap(btn::F1);            // Presets (INIT selected at index 0)
 
     // INIT exists on disk: F2 Load must be enabled, F3 Save must be disabled.
     CHECK_EQ(instrScreen(h).presetSel(), 0);
