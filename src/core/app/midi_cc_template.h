@@ -89,8 +89,6 @@ enum class CcChecksum : uint8_t { kNone = 0, kRoland = 1, kYamaha = 2, kWaldorf 
 
 enum class CcEncoding : uint8_t { Bit7 = 0, Bit14 = 1, NibLoHi = 2, NibHiLo = 3 };
 
-enum class CcBankFormat : uint8_t { None = 0, AlphaJunoBld = 1, Dx7Vmem = 2 };
-
 // Control type of a slot. kUnset means "infer from min/max/options":
 //   min==0 && max==1 && no options -> Toggle
 //   options present -> Enum
@@ -193,20 +191,9 @@ struct CcTemplate {
     uint8_t dumpHeader[16] = {};
     uint8_t dumpHeaderLen = 0;
     uint16_t dumpLen = 0;
-    struct {
-        uint8_t autoDumpOnPc : 1;
-        uint8_t bankFormat : 2;
-    } flags = {};
+    bool autoDumpOnPc = false;
     bool valid = false;           // true after a successful parse
 };
-
-int indexCcSysExBank(const CcTemplate& tmpl, const uint8_t* data, size_t len,
-                     char* names, size_t stride, int maxNames);
-size_t compactCcSysExBank(const CcTemplate& tmpl, const uint8_t* data, size_t len,
-                          uint8_t* out, size_t cap);
-bool applyCcSysExBankPatch(CcTemplate& tmpl, const uint8_t* data, size_t len, int patch);
-uint8_t buildCcBankBulkMessage(const CcTemplate& tmpl, const uint8_t* data, size_t len,
-                               int patch, uint8_t channel, uint8_t* out, size_t cap);
 
 // Case-insensitive ASCII helpers shared by the parsers, App and the UI.
 bool eqAsciiCI(const char* a, const char* b);

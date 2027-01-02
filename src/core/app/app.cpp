@@ -51,7 +51,6 @@ App::App() : bank(engine.bank()), ui(*this) {}
 #endif
 
 bool App::init(const HalRefs& hal, const AppMemory& mem) {
-    configureCcBankCache(*this, nullptr);
     for (MidiSysExCapture& capture : gMidiSysExCapture) {
         capture.len = 0;
         capture.active = false;
@@ -627,7 +626,7 @@ void App::midiByte(MidiPortId port, uint8_t b) {
                 midiChProgram_[ch] = program;
                 if (ui.active() == kModInstrument) ui.dirty();
             }
-            if (gCcTemplate.valid && gCcTemplate.ownerChannel == ch && gCcTemplate.flags.autoDumpOnPc)
+            if (gCcTemplate.valid && gCcTemplate.ownerChannel == ch && gCcTemplate.autoDumpOnPc)
                 requestCcDump();
         }
         return;

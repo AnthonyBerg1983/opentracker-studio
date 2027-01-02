@@ -5,7 +5,6 @@ device_id=0
 dump_req=F0 43 20 00 F7
 dump_header=F0 43 00 00 01 1B
 dump_len=163
-bank_format=dx7_vmem
 [slot.0]
 group=Voice
 label=Algorithm

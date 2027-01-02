@@ -136,11 +136,6 @@ struct ImportProbe {
     uint16_t loopPoint1 = 0;
 };
 
-class App;
-constexpr size_t kCcBankCacheBytes = sizeof(audio::StemBlock);
-// Main-loop-only buffer; the platform invalidates it before WAV export.
-void configureCcBankCache(App& app, uint8_t* buffer);
-
 class App final : public ISequencerHost {
 public:
     App();
@@ -667,7 +662,7 @@ private:
     // Paced CC preset recall state machine (App::tickCcRecall()).
     struct CcRecallState {
         bool active = false;
-        uint8_t ch = 0;         // low nibble: MIDI channel; bit 7: bank slots only
+        uint8_t ch = 0;         // MIDI channel 0..15
         uint8_t nextSlot = 0;   // 0..kCcTemplateMaxSlots
         uint8_t waitTicks = 0;  // countdown before next packet burst
         uint8_t changed[(kCcTemplateMaxSlots + 7) / 8] = {};
@@ -680,21 +675,15 @@ private:
     void syncCcRecallRoute(uint8_t ch, uint8_t ports);
 
 public:
-    // ---- MIDI CC / SysEx presets (Patches/MIDI/<stem>/<name>.ccpre) -------
+    // ---- MIDI CC / SysEx presets (Patches/MIDI/<stem>/[<bank>/]<name>) ----
     // Shared helper: validate preset name, resolve path, and check preconditions.
     // Returns true on success with `path` filled in; false otherwise.
-    bool resolveActivePreset(const char* name, char* path, size_t cap);
-    // Save current gCcTemplate.values to Patches/MIDI/<stem>/<name>.ccpre. Returns false on failure.
-    bool saveCcPreset(const char* name, bool preserveBank = false);
-    // True when Patches/MIDI/<stem>/<name>.ccpre already exists for the
-    // active channel's template.
-    bool ccPresetExists(const char* name);
-    // Load Patches/MIDI/<stem>/<name>.ccpre into gCcTemplate.values and start
-    // paced recall.
-    bool loadCcPreset(const char* name, bool forceRefresh = true);
-    int indexCcBankPatches(const char* name, char* names, size_t stride, int maxNames);
-    bool loadCcBankPatch(const char* name, int patch, bool forceRefresh = true);
-    void closeCcBank();
+    bool resolveActivePreset(const char* name, char* path, size_t cap,
+                             const char* bankFolder = nullptr);
+    bool saveCcPreset(const char* name, const char* bankFolder = nullptr);
+    bool ccPresetExists(const char* name, const char* bankFolder = nullptr);
+    bool loadCcPreset(const char* name, bool forceRefresh = true,
+                      const char* bankFolder = nullptr);
     // Reset the active template's values to their defaults and start paced recall.
     bool loadCcInitDefaults();
     // One tick of the paced recall state machine, once per App::loop() pass.

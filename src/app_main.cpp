@@ -423,7 +423,6 @@ void otAppMain(ot::hal::HalSet& hal) {
     static hal::SdStreamReader sStreamReader(hal::storage());
     refs.streamReader = &sStreamReader;   // SD streaming (raw sectors through the cluster map)   // 2.x USB Storage mode (null in an OT_USB_MSC=0 image)
     if (!gApp.init(refs, mem)) return;   // falls back to the selftest
-    configureCcBankCache(gApp, sd + kOffStems);
     hal::setPowerOffHook(&powerOffHook);
     gApp.ui.platform.devStats = &devStats;         // Config /.develop overlay (spec 06 §7.2)
     gApp.ui.platform.devStatsReset = &devStatsReset;

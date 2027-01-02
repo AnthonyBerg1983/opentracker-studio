@@ -682,7 +682,6 @@ struct Harness {
         m.scratchBytes = uint32_t(scratch.size());
         m.exportStems = exportStems.get();
         app->init(h, m);
-        ot::configureCcBankCache(*app, reinterpret_cast<uint8_t*>(exportStems.get()));
         // RAM_DL guard (Ui::render, docs/VERIFY_1.9.5.md §6): a frame that
         // did not fit the FT81x display list is a hard failure in every host
         // test (the device would have faulted); budget audits that expect it

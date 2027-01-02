@@ -349,6 +349,7 @@ private:
     int presetSel_ = 0;
     bool initPresetExists_ = false;
     void scanPresets();
+    int scanCcBank();
     void openCcBank();
     void closeCcBank();
     bool presetSaved() const;
@@ -372,8 +373,7 @@ private:
     // `ext` files in `dir` go to out[i * stride ..] for i in [startIdx, maxCount).
     // Returns the new count; stems that do not fit `stride` are skipped.
     int scanStemList(const char* dir, const char* ext, char* out, size_t stride,
-                     int startIdx, int maxCount, bool unique = false,
-                     uint8_t* bankFlags = nullptr, bool classifyBanks = false);
+                     int startIdx, int maxCount, bool unique = false);
 };
 
 // ---------------------------------------------------------------------------

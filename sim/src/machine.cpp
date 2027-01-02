@@ -110,7 +110,6 @@ bool Machine::start(const MachineOptions& o, bool headless) {
         std::fprintf(stderr, "App::init failed\n");
         return false;
     }
-    ot::configureCcBankCache(*app, reinterpret_cast<uint8_t*>(exportStems.get()));
     // The Ui RAM_DL guard runs here too (the frame is cut as on the
     // device); report it like the device's diag log does.
     app->ui.platform.dlOverflow = [](const char* screen, uint32_t words, uint32_t dropped, bool low) {

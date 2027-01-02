@@ -7,7 +7,6 @@
 #include "app/app.h"
 #include "app/midi_cc_template.h"
 #include "formats/file_io.h"
-#include "sdram_bss.h"
 #include "sequencer/seq_sink.h"
 
 namespace ot {
@@ -15,30 +14,6 @@ namespace ot {
 namespace {
 // A .ccmap / preset read into scratch; larger files are rejected, not cut.
 constexpr uint32_t kCcFileMax = 16384;
-
-struct CcBankState {
-    App* owner;
-    uint8_t* buffer;
-    uint32_t size;
-    uint32_t pendingAt;
-    uint32_t lastSentAt;
-    char name[kCcStemCap];
-    uint8_t channel;
-    uint8_t format;
-    uint8_t pendingLen;
-    uint8_t pending[163];
-};
-OT_SDRAM_BSS CcBankState gBank;
-
-void recordPendingBankEdit(App* app, uint8_t slot, uint8_t value) {
-    if (gBank.owner != app || !gBank.pendingLen || slot >= gCcTemplate.slotCount) return;
-    const CcSlot& s = gCcTemplate.slots[slot];
-    const bool alpha = gBank.pendingLen == 44;
-    const int base = alpha ? 7 : 6;
-    const int offset = s.rxOffset - base;
-    if (s.valid && offset >= 0 && offset < (alpha ? 36 : 145))
-        gBank.pending[base + offset] = uint8_t(scaleCcSlotValue(s, value));
-}
 
 // Format a Patches/MIDI asset path: "Patches/MIDI/<stem><suffix>".
 // Returns the number of bytes written (excluding NUL), or 0 if cap too small.
@@ -50,18 +25,26 @@ size_t formatMidiAssetPath(char* out, size_t cap, const char* stem, const char* 
 
 // Build Patches/MIDI/<stem>/<presetName>.ccpre. Returns false if any argument
 // is empty, the name holds a path separator, or the path would overflow `cap`.
-bool formatPresetPath(char* out, size_t cap, const char* stem, const char* presetName) {
+bool formatPresetPath(char* out, size_t cap, const char* stem, const char* presetName,
+                      const char* bankFolder) {
     if (!out || cap == 0 || !stem || !stem[0] || !presetName || !presetName[0]) return false;
-    if (std::strpbrk(presetName, "/\\")) return false;
-    const int n = std::snprintf(out, cap, "Patches/MIDI/%s/%s.ccpre", stem, presetName);
+    if (std::strpbrk(presetName, "/\\") || !std::strcmp(presetName, ".") ||
+        !std::strcmp(presetName, "..")) return false;
+    if (bankFolder && (std::strpbrk(bankFolder, "/\\") || !std::strcmp(bankFolder, ".") ||
+                       !std::strcmp(bankFolder, ".."))) return false;
+    const int n = bankFolder && bankFolder[0]
+        ? std::snprintf(out, cap, "Patches/MIDI/%s/%s/%s.ccpre", stem, bankFolder, presetName)
+        : std::snprintf(out, cap, "Patches/MIDI/%s/%s.ccpre", stem, presetName);
     return n > 0 && size_t(n) < cap;
 }
 
 // formatPresetPath() for a user-entered name: an optional ".ccpre" is dropped.
-bool presetPathFromName(char* out, size_t cap, const char* stem, const char* name) {
+bool presetPathFromName(char* out, size_t cap, const char* stem, const char* name,
+                        const char* bankFolder) {
     char cleanName[24];
+    if (std::strlen(name) - (endsWithAsciiCI(name, ".ccpre") ? 6 : 0) >= sizeof(cleanName)) return false;
     stripSuffixAsciiCI(name, ".ccpre", cleanName, sizeof(cleanName));
-    return formatPresetPath(out, cap, stem, cleanName);
+    return formatPresetPath(out, cap, stem, cleanName, bankFolder);
 }
 
 // Resolve actual filename casing and prefer .ccpre over .syx for the same stem.
@@ -105,16 +88,6 @@ bool findPresetFile(IStorage& fs, char* path, size_t cap, bool* isSysex) {
 }
 }  // namespace
 
-void configureCcBankCache(App& app, uint8_t* buffer) {
-    std::memset(&gBank, 0, sizeof(gBank));
-    gBank.owner = &app;
-    gBank.buffer = buffer;
-}
-
-void App::closeCcBank() {
-    if (gBank.owner == this) gBank.size = 0;
-}
-
 const char* App::readCcFile(const char* path, uint32_t* got) {
     if (!mem_.scratch || mem_.scratchBytes <= kCcFileMax) return nullptr;
     if (jobBusy()) finishJob();
@@ -129,7 +102,6 @@ const char* App::readCcFile(const char* path, uint32_t* got) {
 // Returns false (and clears gCcTemplate) when the file is missing or malformed.
 bool App::loadTemplateFile(const char* stem) {
     invalidateCcRecall();
-    closeCcBank();
     char cleanStem[64];
     stripSuffixAsciiCI(stem, ".ccmap", cleanStem, sizeof(cleanStem));
 
@@ -171,7 +143,6 @@ bool App::loadCcTemplateForInstrument(const char* name) {
 
 void App::clearCcTemplate() {
     invalidateCcRecall();
-    closeCcBank();
     const int ch = activeMidiChannel();
     if (ch >= 0) {
         midiChTemplate_[ch][0] = '\0';
@@ -230,7 +201,6 @@ bool App::sendCcSlot(uint8_t slot, uint8_t value) {
         for (uint8_t i = 0; i < len; ++i) tx[txLen++] = data[i];
     });
     if (ok && !overflow && txLen) {
-        recordPendingBankEdit(this, slot, value);
         bool delivered = true;
         if (mask & kMidiPortA)
             delivered = hal_.midi->sendTransaction(MidiPortId::kUsb, tx, txLen) && delivered;
@@ -262,9 +232,6 @@ bool App::sendCcMacro(uint8_t macroIdx, uint8_t value) {
         for (uint8_t i = 0; i < len; ++i) tx[txLen++] = data[i];
     });
     if (ok && !overflow && txLen && hal_.midi) {
-        for (const CcMacroTarget& target : gCcTemplate.macros[macroIdx].targets)
-            if (target.slot < gCcTemplate.slotCount)
-                recordPendingBankEdit(this, target.slot, gCcTemplate.values[target.slot]);
         bool delivered = true;
         if (mask & kMidiPortA)
             delivered = hal_.midi->sendTransaction(MidiPortId::kUsb, tx, txLen) && delivered;
@@ -300,18 +267,18 @@ bool App::requestCcDump() {
 
 // Shared helper: validate preset name, resolve path, and check preconditions.
 // Returns true on success with `path` filled in; false otherwise.
-bool App::resolveActivePreset(const char* name, char* path, size_t cap) {
+bool App::resolveActivePreset(const char* name, char* path, size_t cap, const char* bankFolder) {
     if (!name || !name[0] || !gCcTemplate.valid) return false;
     const int ch = activeMidiChannel();
     if (ch < 0 || gCcTemplate.ownerChannel != uint8_t(ch)) return false;
     const char* stem = midiChTemplate_[ch];
     if (!stem[0]) return false;
-    return presetPathFromName(path, cap, stem, name);
+    return presetPathFromName(path, cap, stem, name, bankFolder);
 }
 
-bool App::saveCcPreset(const char* name, bool preserveBank) {
+bool App::saveCcPreset(const char* name, const char* bankFolder) {
     char path[128];
-    if (!resolveActivePreset(name, path, sizeof(path))) return false;
+    if (!resolveActivePreset(name, path, sizeof(path), bankFolder)) return false;
 
     if (!mem_.scratch || mem_.scratchBytes <= kCcFileMax) return false;
     if (jobBusy()) finishJob();
@@ -323,14 +290,18 @@ bool App::saveCcPreset(const char* name, bool preserveBank) {
                                     ch >= 0 ? midiChProgram_[ch] : 0xFF, buf, kCcFileMax);
     if (n == 0) return false;
 
-    // mkdir is single-level: Patches, Patches/MIDI, then the template folder.
+    // mkdir is single-level.
     IStorage& f = fs();
     if (!f.mkdir("Patches") || !f.mkdir("Patches/MIDI")) return false;
-    // Slice path in-place at the last '/' to get the template folder.
+    char stemDir[96];
+    if (!formatMidiAssetPath(stemDir, sizeof(stemDir), midiChTemplate_[ch], "")) return false;
+    if (!f.mkdir(stemDir)) return false;
     char* slash = std::strrchr(path, '/');
-    if (slash) *slash = '\0';
-    if (!f.mkdir(path)) return false;
-    if (slash) *slash = '/';
+    if (!slash) return false;
+    *slash = '\0';
+    const bool made = f.mkdir(path);
+    *slash = '/';
+    if (!made) return false;
 
     // Write beside the target and rename, so a failed write keeps the old preset.
     char tmpPath[136];
@@ -370,71 +341,14 @@ bool App::saveCcPreset(const char* name, bool preserveBank) {
         }
         f.remove(bakPath);  // best-effort: the installed target remains authoritative
     }
-    if (!preserveBank) closeCcBank();
     markProjectDirty();
     return true;
 }
 
-bool App::ccPresetExists(const char* name) {
+bool App::ccPresetExists(const char* name, const char* bankFolder) {
     char path[128];
-    return resolveActivePreset(name, path, sizeof(path)) &&
+    return resolveActivePreset(name, path, sizeof(path), bankFolder) &&
            findPresetFile(fs(), path, sizeof(path), nullptr);
-}
-
-int App::indexCcBankPatches(const char* name, char* names, size_t stride, int maxNames) {
-    char path[128];
-    bool isSysex = false;
-    if (!resolveActivePreset(name, path, sizeof(path)) ||
-        !findPresetFile(fs(), path, sizeof(path), &isSysex) || !isSysex) return 0;
-    uint32_t size = 0;
-    const char* data = readCcFile(path, &size);
-    const int count = data ? indexCcSysExBank(gCcTemplate, reinterpret_cast<const uint8_t*>(data), size,
-                                               names, stride, maxNames) : 0;
-    if (names && gBank.owner == this) {
-        gBank.size = 0;
-        if (count && gBank.buffer &&
-            std::strlen(name) < sizeof(gBank.name)) {
-            const size_t compactSize = compactCcSysExBank(gCcTemplate,
-                reinterpret_cast<const uint8_t*>(data), size, gBank.buffer, kCcBankCacheBytes);
-            if (!compactSize) return count;
-            std::memcpy(gBank.name, name, std::strlen(name) + 1);
-            gBank.channel = uint8_t(activeMidiChannel());
-            gBank.format = gCcTemplate.flags.bankFormat;
-            gBank.size = uint32_t(compactSize);
-        }
-    }
-    return count;
-}
-
-bool App::loadCcBankPatch(const char* name, int patch, bool forceRefresh) {
-    uint8_t previousValues[kCcTemplateMaxSlots];
-    std::memcpy(previousValues, gCcTemplate.values, sizeof(previousValues));
-    char path[128];
-    if (!resolveActivePreset(name, path, sizeof(path))) return false;
-    uint32_t size = 0;
-    const char* data = nullptr;
-    if (gBank.owner == this && gBank.size && gBank.channel == activeMidiChannel() &&
-        gBank.format == gCcTemplate.flags.bankFormat && eqAsciiCI(name, gBank.name)) {
-        data = reinterpret_cast<const char*>(gBank.buffer);
-        size = gBank.size;
-    } else {
-        bool isSysex = false;
-        if (!findPresetFile(fs(), path, sizeof(path), &isSysex) || !isSysex) return false;
-        data = readCcFile(path, &size);
-    }
-    if (!data || !applyCcSysExBankPatch(gCcTemplate, reinterpret_cast<const uint8_t*>(data), size, patch))
-        return false;
-    markProjectDirty();
-    if (ui.active() == kModInstrument) ui.dirty();
-    startCcRecall(uint8_t(activeMidiChannel()), 0, forceRefresh ? nullptr : previousValues);
-    recall_.ch |= 0x80;
-    if (gBank.owner == this && !seq.isPlaying() && !seq.isArmed() && !seq.isCountingIn()) {
-        gBank.pendingLen = buildCcBankBulkMessage(gCcTemplate, reinterpret_cast<const uint8_t*>(data),
-                                                  size, patch, uint8_t(activeMidiChannel()),
-                                                  gBank.pending, sizeof(gBank.pending));
-        gBank.pendingAt = millis();
-    }
-    return true;
 }
 
 bool App::loadCcInitDefaults() {
@@ -453,9 +367,9 @@ bool App::loadCcInitDefaults() {
     return true;
 }
 
-bool App::loadCcPreset(const char* name, bool forceRefresh) {
+bool App::loadCcPreset(const char* name, bool forceRefresh, const char* bankFolder) {
     char path[128];
-    if (!resolveActivePreset(name, path, sizeof(path))) return false;
+    if (!resolveActivePreset(name, path, sizeof(path), bankFolder)) return false;
     bool isSysex = false;
     if (!findPresetFile(fs(), path, sizeof(path), &isSysex)) return false;
 
@@ -576,7 +490,6 @@ void App::syncCcRecallRoute(uint8_t ch, uint8_t ports) {
 }
 
 void App::startCcRecall(uint8_t ch, uint8_t initialDelay, const uint8_t* previousValues) {
-    if (gBank.owner == this) gBank.pendingLen = 0;
     if (consumeCcTemplateUiDirty()) {
         invalidateCcRecall();
         if (ui.active() == kModInstrument) ui.dirty();
@@ -602,59 +515,9 @@ void App::tickCcRecall() {
         if (ui.active() == kModInstrument) ui.dirty();
     }
     if (!recall_.active) return;
-    if (activeMidiChannel() != int(recall_.ch & 15) || !hasCcTemplate()) {
+    if (activeMidiChannel() != int(recall_.ch) || !hasCcTemplate()) {
         recall_.active = false;
-        if (gBank.owner == this) gBank.pendingLen = 0;
         return;
-    }
-    if (gBank.owner == this && gBank.pendingLen) {
-        if (seq.isPlaying() || seq.isArmed() || seq.isCountingIn()) {
-            gBank.pendingLen = 0;
-        } else {
-            const uint32_t now = millis();
-            if (now - gBank.pendingAt < 60 || now - gBank.lastSentAt < 60) return;
-            const bool alpha = gBank.pendingLen == 44;
-            const int base = alpha ? 7 : 6;
-            const int count = alpha ? 36 : 145;
-            for (int i = 0; i < gCcTemplate.slotCount; ++i) {
-                const CcSlot& slot = gCcTemplate.slots[i];
-                const int offset = slot.rxOffset - base;
-                if (slot.valid && offset >= 0 && offset < count &&
-                    scaleCcSlotValue(slot, gCcTemplate.values[i]) != gBank.pending[base + offset]) {
-                    gBank.pendingLen = 0;
-                    recall_.active = false;
-                    ui.notify("MIDI recall interrupted");
-                    return;
-                }
-            }
-            if (!alpha) {
-                unsigned sum = 0;
-                for (int i = 6; i < 161; ++i) sum += gBank.pending[i];
-                gBank.pending[161] = uint8_t((0u - sum) & 127);
-            }
-            const uint8_t mask = uint8_t(cfg.midiOut & 3);
-            bool ok = !mask || hal_.midi;
-            if (hal_.midi && (mask & kMidiPortA))
-                ok = hal_.midi->sendTransaction(MidiPortId::kUsb, gBank.pending, gBank.pendingLen) && ok;
-            if (hal_.midi && (mask & kMidiPortB))
-                ok = hal_.midi->sendTransaction(MidiPortId::kDin, gBank.pending, gBank.pendingLen) && ok;
-            if (!ok) ui.notify("MIDI recall failed");
-            if (ok && mask) {
-                syncCcRecallRoute(uint8_t(recall_.ch & 15), mask);
-                for (int i = 0; i < gCcTemplate.slotCount; ++i) {
-                    const CcSlot& slot = gCcTemplate.slots[i];
-                    const int offset = slot.rxOffset - base;
-                    if (slot.valid && offset >= 0 && offset < count)
-                        recall_.known[i / 8] |= uint8_t(1u << (i % 8));
-                }
-            } else {
-                invalidateCcRecall();
-            }
-            gBank.pendingLen = 0;
-            gBank.lastSentAt = now;
-            recall_.active = false;
-            return;
-        }
     }
     if (recall_.waitTicks > 0) {
         --recall_.waitTicks;
@@ -669,11 +532,6 @@ void App::tickCcRecall() {
         if (!slot.valid) continue;
         if (slot.flags & 0x01) continue;   // skip_recall
         if (!(recall_.changed[s / 8] & (1u << (s % 8)))) continue;
-        if (recall_.ch & 0x80) {
-            const bool alpha = gCcTemplate.flags.bankFormat == uint8_t(CcBankFormat::AlphaJunoBld);
-            const int offset = slot.rxOffset - (alpha ? 7 : 6);
-            if (offset < 0 || offset >= (alpha ? 36 : 145)) continue;
-        }
         // One SysEx slot per tick, up to 2 native CC slots; NRPN slots cost
         // 3 packets (7-bit) or 4 packets (14-bit) toward the burst budget.
         int cost = 1;
@@ -693,7 +551,6 @@ void App::tickCcRecall() {
 void App::midiPanic() {
     recall_.active = false;
     invalidateCcRecall();
-    if (gBank.owner == this) gBank.pendingLen = 0;
     if (!hal_.midi) return;
     const uint8_t mask = uint8_t(cfg.midiOut & 3);
     for (uint8_t ch = 0; ch < 16; ++ch) {

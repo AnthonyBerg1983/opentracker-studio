@@ -222,10 +222,10 @@ uint8_t internGroupName(CcTemplate& tmpl, const char* raw) {
 // Roland checksum over msg[start..end], skipping the checksum byte itself.
 enum SynthKey : uint8_t {
     kSynthName, kSynthChannelBase, kSynthDeviceId, kSynthDumpReq, kSynthDumpChecksum,
-    kSynthDumpHeader, kSynthDumpLen, kSynthAutoDump, kSynthBankFormat,
+    kSynthDumpHeader, kSynthDumpLen, kSynthAutoDump,
 };
 constexpr char kSynthKeys[] =
-    "name\0channel_base\0device_id\0dump_req\0dump_checksum\0dump_header\0dump_len\0auto_dump\0bank_format\0";
+    "name\0channel_base\0device_id\0dump_req\0dump_checksum\0dump_header\0dump_len\0auto_dump\0";
 // Keys with a special parser first, then the keys that are plain clamped
 // integers (kSlotInts, same order).
 constexpr char kSlotKeys[] =
@@ -286,11 +286,7 @@ void applySynthKey(CcTemplate& out, const char* key, const char* val) {
             break;
         }
         case kSynthDumpLen: out.dumpLen = uint16_t(parseInt(val, 0, 65535)); break;
-        case kSynthAutoDump: out.flags.autoDumpOnPc = parseInt(val, 0, 1) != 0; break;
-        case kSynthBankFormat:
-            out.flags.bankFormat = uint8_t(eqAsciiCI(val, "alpha_juno_bld") ? CcBankFormat::AlphaJunoBld :
-                                           eqAsciiCI(val, "dx7_vmem") ? CcBankFormat::Dx7Vmem : CcBankFormat::None);
-            break;
+        case kSynthAutoDump: out.autoDumpOnPc = parseInt(val, 0, 1) != 0; break;
         default: break;
     }
 }
@@ -584,7 +580,7 @@ void resetCcTemplate(CcTemplate& t) {
     std::memset(t.dumpHeader, 0, sizeof(t.dumpHeader));
     t.dumpHeaderLen = 0;
     t.dumpLen = 0;
-    t.flags = {};
+    t.autoDumpOnPc = false;
     fence();
 }
 

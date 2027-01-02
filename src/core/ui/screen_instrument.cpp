@@ -651,7 +651,8 @@ void InstrumentScreen::refreshBar() {
             // INIT (slot 0) is read-only: F3 Save disabled when INIT is
             // highlighted. F4 Save As is always available when a template
             // is loaded.
-            const bool canSave = has && col0Presets_ && !bank && !selectedBank && presetSel_ > 0;
+            const bool canSave = has && col0Presets_ &&
+                                 (bank ? templateSel_ > 0 : !selectedBank && presetSel_ > 0);
             b.set(0, col0Presets_ ? "Templates" : "Presets", "", has);
             b.set(1, bank && templateSel_ == 0 ? "Back" : selectedBank ? "Open" : "Load", "", canLoad);
             b.set(2, "Save", "", canSave);
@@ -702,7 +703,8 @@ void InstrumentScreen::moveCol0(int d) {
             const int next = clampi(templateSel_ + d, 0, -templateCount_);
             if (next == templateSel_) return;
             templateSel_ = next;
-            if (next > 0 && !ui_.shift() && !app_.loadCcBankPatch(presetNames_[presetSel_], next - 1, false))
+            if (next > 0 && !ui_.shift() &&
+                !app_.loadCcPreset(templateNames_[next - 1], false, presetNames_[presetSel_]))
                 ui_.notify("Bank load failed");
             return;
         }
@@ -845,9 +847,13 @@ void InstrumentScreen::adjustHighlighted(int d, bool push) {
 // Save: overwrites the highlighted custom preset (presetSel_ > 0). INIT
 // (slot 0) is read-only and cannot be saved.
 void InstrumentScreen::savePreset() {
-    if (!col0Presets_ || templateCount_ < 0 || presetIsBank(presetSel_) ||
-        presetSel_ <= 0 || presetSel_ >= presetCount_) return;
-    finishSavePreset(presetNames_[presetSel_]);
+    if (!col0Presets_) return;
+    if (templateCount_ < 0) {
+        if (templateSel_ > 0 && templateSel_ <= -templateCount_)
+            finishSavePreset(templateNames_[templateSel_ - 1]);
+    } else if (!presetIsBank(presetSel_) && presetSel_ > 0 && presetSel_ < presetCount_) {
+        finishSavePreset(presetNames_[presetSel_]);
+    }
 }
 
 // Save As: prompt for a custom preset name via the keyboard.
@@ -877,8 +883,8 @@ void InstrumentScreen::savePresetAsDone(bool ok, const char* text) {
         ui_.notify("Preset name is empty");
         return;
     }
-    // INIT is read-only: refuse to save under that name (any case).
-    if (eqAsciiCI(name, "INIT")) {
+    // [I] Only the top-level INIT entry is reserved.
+    if (templateCount_ >= 0 && eqAsciiCI(name, "INIT")) {
         ui_.notify("INIT is read-only");
         return;
     }
@@ -888,14 +894,26 @@ void InstrumentScreen::savePresetAsDone(bool ok, const char* text) {
 void InstrumentScreen::finishSavePreset(const char* name) {
     App& a = app_;
     const bool bank = templateCount_ < 0;
-    if (!a.saveCcPreset(name, bank)) {
+    char savedName[kCcStemCap];
+    stripSuffixAsciiCI(name, ".ccpre", savedName, sizeof(savedName));
+    if (!a.saveCcPreset(name, bank ? presetNames_[presetSel_] : nullptr)) {
         ui_.notify("Preset save failed");
         return;
     }
-    if (!bank) {
+    if (bank) {
+        const int count = scanCcBank();
+        if (count <= 0) {
+            closeCcBank();
+            ui_.notify("Bank scan failed");
+            return;
+        }
+        templateCount_ = -count;
+        for (int i = 0; i < count; ++i)
+            if (eqAsciiCI(templateNames_[i], savedName)) { templateSel_ = i + 1; break; }
+    } else {
         scanPresets();
         for (int i = 1; i < presetCount_; ++i)
-            if (eqAsciiCI(presetNames_[i], name)) { presetSel_ = i; break; }
+            if (!presetIsBank(i) && eqAsciiCI(presetNames_[i], savedName)) { presetSel_ = i; break; }
     }
     col0Presets_ = true;
     midiPane_ = MidiPane::Templates;
@@ -1315,7 +1333,8 @@ void InstrumentScreen::loadSelectedCol0Item(bool forceRefresh) {
     if (col0Presets_ && a.hasCcTemplate()) {
         if (templateCount_ < 0) {
             if (templateSel_ == 0) closeCcBank();
-            else if (!a.loadCcBankPatch(presetNames_[presetSel_], templateSel_ - 1, forceRefresh))
+            else if (!a.loadCcPreset(templateNames_[templateSel_ - 1], forceRefresh,
+                                     presetNames_[presetSel_]))
                 ui_.notify("Bank load failed");
             return;
         }
@@ -1344,9 +1363,32 @@ void InstrumentScreen::loadSelectedCol0Item(bool forceRefresh) {
     }
 }
 
+int cmpAsciiCI(const char* a, const char* b);
+
+int InstrumentScreen::scanCcBank() {
+    const int ch = app_.activeMidiChannel();
+    if (ch < 0) return 0;
+    char dir[128];
+    const int len = std::snprintf(dir, sizeof(dir), "Patches/MIDI/%s/%s",
+                                  app_.ccTemplateNameForChannel(uint8_t(ch)), presetNames_[presetSel_]);
+    if (len <= 0 || size_t(len) >= sizeof(dir)) return 0;
+    int count = scanStemList(dir, ".ccpre", templateNames_[0], sizeof(templateNames_[0]), 0, kMaxTemplateList, true);
+    count = scanStemList(dir, ".syx", templateNames_[0], sizeof(templateNames_[0]), count, kMaxTemplateList, true);
+    for (int i = 1; i < count; ++i) {
+        char key[kCcStemCap];
+        copyStr(key, sizeof(key), templateNames_[i]);
+        int j = i - 1;
+        while (j >= 0 && cmpAsciiCI(templateNames_[j], key) > 0) {
+            copyStr(templateNames_[j + 1], sizeof(templateNames_[j + 1]), templateNames_[j]);
+            --j;
+        }
+        copyStr(templateNames_[j + 1], sizeof(templateNames_[j + 1]), key);
+    }
+    return count;
+}
+
 void InstrumentScreen::openCcBank() {
-    const int count = app_.indexCcBankPatches(presetNames_[presetSel_], templateNames_[0],
-                                              sizeof(templateNames_[0]), kMaxTemplateList);
+    const int count = scanCcBank();
     if (count <= 0 || count > kMaxTemplateList) {
         scanPresets();
         ui_.notify("Bank open failed");
@@ -1354,14 +1396,13 @@ void InstrumentScreen::openCcBank() {
     }
     templateCount_ = -count;
     templateSel_ = 1;
-    if (!app_.loadCcBankPatch(presetNames_[presetSel_], 0)) {
+    if (!app_.loadCcPreset(templateNames_[0], true, presetNames_[presetSel_])) {
         closeCcBank();
         ui_.notify("Bank load failed");
     }
 }
 
 void InstrumentScreen::closeCcBank() {
-    app_.closeCcBank();
     templateCount_ = 0;
     scanPresets();
 }
@@ -1396,7 +1437,6 @@ int cmpAsciiCI(const char* a, const char* b) {
 }
 
 void InstrumentScreen::scanPresets() {
-    app_.closeCcBank();
     if (col0Presets_) templateCount_ = 0;
     // INIT is always pinned at index 0.
     copyStr(presetNames_[0], sizeof(presetNames_[0]), "INIT");
@@ -1414,8 +1454,21 @@ void InstrumentScreen::scanPresets() {
     uint8_t bankFlags[kMaxTemplateList] = {};
     presetCount_ = scanStemList(dir, ".ccpre", presetNames_[0], sizeof(presetNames_[0]), 1, kMaxTemplateList, true);
     presetCount_ = scanStemList(dir, ".syx", presetNames_[0], sizeof(presetNames_[0]),
-                                presetCount_, kMaxTemplateList, true, bankFlags,
-                                gCcTemplate.flags.bankFormat != uint8_t(CcBankFormat::None));
+                                presetCount_, kMaxTemplateList, true);
+    struct BankScan {
+        int count;
+        uint8_t* flags;
+    } banks{presetCount_, bankFlags};
+    const auto visit = [](const IStorage::DirEntry& e, void* context) -> bool {
+        auto& b = *static_cast<BankScan*>(context);
+        const size_t len = std::strlen(e.name);
+        if (!e.isDir || e.name[0] == '.' || len >= kCcStemCap || b.count >= kMaxTemplateList)
+            return true;
+        copyStr(presetNames_[b.count], sizeof(presetNames_[b.count]), e.name);
+        b.flags[b.count++] = 1;
+        return true;
+    };
+    if (app_.fs().listDir(dir, visit, &banks) >= 0) presetCount_ = banks.count;
 
     // Sort presetNames_[1..presetCount_-1] case-insensitively (insertion sort).
     for (int i = 1; i < presetCount_; ++i) {
@@ -1455,8 +1508,7 @@ bool InstrumentScreen::presetSaved() const {
 // missing). Hidden entries (macOS "._x" sidecars) and stems that do not fit
 // `stride` are skipped rather than truncated into a different name.
 int InstrumentScreen::scanStemList(const char* dir, const char* ext, char* out, size_t stride,
-                                   int startIdx, int maxCount, bool unique,
-                                   uint8_t* bankFlags, bool classifyBanks) {
+                                   int startIdx, int maxCount, bool unique) {
     struct Ctx {
         const char* ext;
         char* out;
@@ -1464,9 +1516,7 @@ int InstrumentScreen::scanStemList(const char* dir, const char* ext, char* out, 
         int count;
         int maxCount;
         bool unique;
-        uint8_t* bankFlags;
-        bool classifyBanks;
-    } ctx{ext, out, stride, startIdx, maxCount, unique, bankFlags, classifyBanks};
+    } ctx{ext, out, stride, startIdx, maxCount, unique};
     auto fn = [](const IStorage::DirEntry& e, void* p) -> bool {
         Ctx* c = static_cast<Ctx*>(p);
         if (e.isDir || e.name[0] == '.' || c->count >= c->maxCount || !endsWithAsciiCI(e.name, c->ext)) return true;
@@ -1481,7 +1531,6 @@ int InstrumentScreen::scanStemList(const char* dir, const char* ext, char* out, 
                 if (eqAsciiCI(c->out + size_t(i) * c->stride, stem)) return true;
         char* dst = c->out + size_t(c->count) * c->stride;
         std::memcpy(dst, stem, stemLen + 1);
-        if (c->bankFlags) c->bankFlags[c->count] = c->classifyBanks && e.size > 512;
         ++c->count;
         return true;
     };
